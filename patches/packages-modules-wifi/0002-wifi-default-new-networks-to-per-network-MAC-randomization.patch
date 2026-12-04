@@ -14,7 +14,7 @@ change of the randomization setting. RANDOMIZATION_ALWAYS itself still
 works, and saved networks keep their stored setting. The device overlay
 currently disables connected MAC randomization, so the address in use
 does not change; the new default takes effect once randomization is
-enabled. Goes with patches/android/frameworks-opt-net-wifi/0001.
+enabled. Goes with patches/frameworks-opt-net-wifi/0001.
 
 Origin: local
 Upstream-Status: Inappropriate [device-specific policy]

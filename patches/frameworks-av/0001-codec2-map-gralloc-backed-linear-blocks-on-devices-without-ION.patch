@@ -10,7 +10,7 @@ with C2_BAD_VALUE. When the preferred linear allocator is BLOB
 (gralloc-backed), as debug.stagefright.c2-poolmask selects on the Huawei
 MateBook E Go, the v4l2 decoder cannot map a client's input block, the
 codec-specific data of HEVC streams cannot be merged into the first
-frame (patches/android/v4l2-codec2/0005) and no frame is decoded.
+frame (patches/v4l2-codec2/0005) and no frame is decoded.
 
 Use allocation->map() as before for handles that are not DMABUF. DMABUF
 handles keep the custom mapper path.

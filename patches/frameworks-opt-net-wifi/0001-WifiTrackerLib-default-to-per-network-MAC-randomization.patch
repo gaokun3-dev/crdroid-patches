@@ -4,7 +4,7 @@ Subject: [PATCH] WifiTrackerLib: default to per-network MAC randomization
 crDroid changed StandardWifiEntry.getPrivacy() to return
 PRIVACY_RANDOMIZATION_ALWAYS when the entry has no saved configuration.
 Restore the AOSP value, PRIVACY_RANDOMIZED_MAC, to match the default for
-new networks in patches/android/packages-modules-wifi/0002.
+new networks in patches/packages-modules-wifi/0002.
 
 Origin: local
 Upstream-Status: Inappropriate [device-specific policy]

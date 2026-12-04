@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""把patches/android/下的补丁应用到crDroid源码树中device/huawei/gaokun3以外的项目。
+"""把本仓库patches/下的补丁应用到crDroid源码树中device/huawei/gaokun3以外的项目。
 
     python3 <本仓库>/scripts/crdroid-tree-fixes.py <源码树>
 
-patches/android/<目录>/对应源码树中的一个项目，对应关系见PROJECTS。对每个项目：
+通常由scripts/prepare-tree.sh调用。patches/<目录>/对应源码树中的一个项目，对应关系见PROJECTS。对每个项目：
 
   * 工作区已等于“清单版本＋目录中的全部补丁”时不做任何改动；
   * 否则把项目恢复到清单版本（repo维护的refs/remotes/m/<清单分支>，执行
@@ -17,7 +17,7 @@ repo sync因本地改动无法检出某个项目时，执行本脚本也会把�
 
 新增补丁：放进对应目录，编号接在末尾。新项目：新建目录，并在PROJECTS中登记项目路径。
 某个目录的补丁全部删除后，PROJECTS中的条目先保留，已应用过补丁的树才会恢复到清单版本。
-各补丁的原因与作用写在补丁说明中，目录一览见patches/README.md。
+各补丁的原因与作用写在补丁说明中，目录一览见README.md。
 """
 import hashlib
 import os
@@ -27,7 +27,7 @@ import subprocess
 import sys
 import tempfile
 
-# patches/android/下的目录 -> 源码树中的项目路径
+# patches/下的目录 -> 源码树中的项目路径
 PROJECTS = {
     "angle": "external/angle",
     "build-make": "build/make",
@@ -50,7 +50,7 @@ PROJECTS = {
 # 未安装GApps时不同步vendor/gapps，此时跳过
 OPTIONAL = {"vendor-gapps"}
 
-PATCHES = pathlib.Path(__file__).resolve().parent.parent / "patches" / "android"
+PATCHES = pathlib.Path(__file__).resolve().parent.parent / "patches"
 
 
 class Failed(Exception):
@@ -201,12 +201,12 @@ def main():
     failed = []
     unknown = sorted(d.name for d in PATCHES.iterdir() if d.is_dir() and d.name not in PROJECTS)
     for d in unknown:
-        print(f"  ✗ patches/android/{d}：未在PROJECTS中登记")
+        print(f"  ✗ patches/{d}：未在PROJECTS中登记")
         failed.append(d)
     for name, path in PROJECTS.items():
         patches = sorted((PATCHES / name).glob("*.patch"))
         proj = tree / path
-        label = f"  {path}（patches/android/{name}）："
+        label = f"  {path}（patches/{name}）："
         if not proj.exists() and name in OPTIONAL:
             print(label + "跳过（未同步）")
             continue

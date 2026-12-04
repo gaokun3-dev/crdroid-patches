@@ -3,11 +3,14 @@
 prebuilt-gk3boot/gk3boot.lock of the device tree into that directory, which git ignores.
 
 The lock pins the version, the commit and the sha256 of both binaries; the commit must be the
-revision of bootable/gk3boot in manifests/local_manifest_gaokun3.xml (libgk3core is built from
-that checkout) and the commit the release was built from (its `commit` asset, kept next to the
-binaries). Every download is checked before it replaces anything.
+revision of bootable/gk3boot in the source tree's .repo/local_manifests/local_manifest_gaokun3.xml
+(libgk3core is built from that checkout) and the commit the release was built from (its `commit`
+asset, kept next to the binaries). Every download is checked before it replaces anything.
 
-usage: python3 scripts/fetch-gk3boot.py [--check] OUTDIR
+Run the copy that repo syncs into the source tree (vendor/gaokun3-patches): the local manifest is
+looked up in the repo tree that contains this script.
+
+usage: python3 vendor/gaokun3-patches/scripts/fetch-gk3boot.py [--check] OUTDIR
   OUTDIR   the device tree's prebuilt-gk3boot/ (<source tree>/device/huawei/gaokun3/prebuilt-gk3boot),
            which holds gk3boot.lock
   --check  only verify what is there; exit 1 if anything is missing or different
@@ -21,7 +24,6 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-MANIFEST = os.path.join(ROOT, "manifests/local_manifest_gaokun3.xml")
 URL = "https://github.com/gaokun3-dev/gk3boot/releases/download/v{version}/{name}"
 BINARIES = ("gk3boot.efi", "fastboot.img")
 
@@ -55,11 +57,27 @@ def read_lock(path):
     return lock
 
 
+def local_manifest():
+    """The local manifest of the repo tree that contains this repository."""
+    d = ROOT
+    while True:
+        parent = os.path.dirname(d)
+        if parent == d:
+            sys.exit(f"{ROOT} is not inside a repo source tree: run the copy in <source tree>/vendor/gaokun3-patches")
+        d = parent
+        if os.path.isdir(os.path.join(d, ".repo")):
+            path = os.path.join(d, ".repo/local_manifests/local_manifest_gaokun3.xml")
+            if not os.path.isfile(path):
+                sys.exit(f"{path} is missing")
+            return path
+
+
 def manifest_revision():
-    for p in ET.parse(MANIFEST).getroot().iter("project"):
+    manifest = local_manifest()
+    for p in ET.parse(manifest).getroot().iter("project"):
         if p.get("path") == "bootable/gk3boot":
             return p.get("revision")
-    sys.exit(f"{MANIFEST} has no bootable/gk3boot")
+    sys.exit(f"{manifest} has no bootable/gk3boot")
 
 
 def download(url, dest_dir, want):

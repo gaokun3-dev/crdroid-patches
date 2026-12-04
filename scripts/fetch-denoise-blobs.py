@@ -2,8 +2,9 @@
 """Fetch the blobs the microphone noise suppression service needs (denoise/ in the device tree)
 into the device tree's denoise/prebuilt/, which git ignores.
 
-None of them may go into this repository (denoise/prebuilt/README.md says why), so every build
-fetches them from their public sources, pinned by sha256:
+None of them may be committed to any of this project's repositories (the device tree's
+denoise/prebuilt/README.md says why), so every build fetches them from their public sources,
+pinned by sha256:
 
   * Qualcomm AI Runtime (QAIRT) 2.43.0.260128, the public "Community" download: the QNN HTP runtime
     for Android (libQnnHtp.so, libQnnHtpV68Stub.so, libQnnSystem.so, the v68 skel), its LICENSE.pdf
@@ -12,7 +13,7 @@ fetches them from their public sources, pinned by sha256:
     Qualcomm's licence in LICENSE.pdf.
   * fastrpc_shell_unsigned_3, the CDSP's unsigned PD shell, and the libc++.so.1 / libc++abi.so.1 the
     skel needs on the DSP, from qcsubsys_ext_cdsp8280.cab of the uup-drivers-sc8280xp release the
-    firmware comes from (firmware/README.md).  Needs cabextract,
+    firmware comes from (the device tree's firmware/README.md).  Needs cabextract,
     which warns about extra bytes at the end of the cab: that is its Authenticode signature.
   * The FastRPC user library's sources (github.com/qualcomm/fastrpc, BSD-3-Clause) at a pinned
     commit: src/, inc/ and LICENSE.txt, built by denoise/Android.bp as libcdsprpc.
