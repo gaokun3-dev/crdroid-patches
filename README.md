@@ -63,7 +63,7 @@ bash vendor/gaokun3-patches/scripts/prepare-tree.sh . --manifest <gaokun-android
 | [`frameworks-opt-net-wifi/`](patches/frameworks-opt-net-wifi/) | crDroid `frameworks/opt/net/wifi`（WifiTrackerLib） | 没有保存配置的网络默认显示按网络固定的随机MAC地址 |
 | [`minigbm/`](patches/minigbm/) | AOSP `external/minigbm` | 所有平台的P010缓冲区均可用于显示 |
 | [`webrtc/`](patches/webrtc/) | AOSP `external/webrtc` | 允许设备树使用`webrtc_audio_processing`（通话回声消除） |
-| [`packages-apps-lmofreeform/`](patches/packages-apps-lmofreeform/) | crDroid `packages/apps/LMOFreeform`（小窗，编入`services.jar`） | 新开小窗按屏幕形状而非旋转角决定横竖、调整大小后浮窗视图与小窗虚拟显示的尺寸和触摸换算保持一致、拖动缩放时横向窗口不再变为方形、虚拟显示的新尺寸同步给SurfaceFlinger、小窗按应用要求的横竖方向确定形状 |
+| [`packages-apps-lmofreeform/`](patches/packages-apps-lmofreeform/) | crDroid `packages/apps/LMOFreeform`（小窗，编入`services.jar`） | 新开小窗按屏幕形状而非旋转角决定横竖、调整大小后浮窗视图与小窗虚拟显示的尺寸和触摸换算保持一致、拖动缩放时横向窗口不再变为方形、小窗按应用要求的横竖方向确定形状 |
 | [`angle/`](patches/angle/) | AOSP `external/angle`（GLES驱动） | 导入RGB565外部缓冲区时不改用BGR565（上游回移；此前在Turnip上，经EGLImage导入的RGB565 AHardwareBuffer红蓝互换） |
 
 ## 编号与格式
