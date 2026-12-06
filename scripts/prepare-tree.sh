@@ -20,7 +20,8 @@
 #      - 开发构建（GAOKUN3_DEV_BUILD=1）所需的adb_keys。
 #   3. 设备树中的XML均可解析（整包构建要到systemfeatures-gen-tool才会报错，约在开始后2分钟）。
 #   4. 获取并校验不纳入版本控制的构建输入：统一启动入口（fetch-gk3boot.py，另核对version与二进制中
-#      嵌入的版本串）、fcitx5-android（fetch-fcitx5.py）、降噪服务所需的高通文件（fetch-denoise-blobs.py）。
+#      嵌入的版本串）、fcitx5-android（fetch-fcitx5.py）、CatShare（fetch-catshare.py，设备树带有
+#      prebuilt-apps/catshare/时）、降噪服务所需的高通文件（fetch-denoise-blobs.py）。
 #   5. 应用本仓库patches/下的补丁（crdroid-tree-fixes.py）。
 #
 # 内核不在这里编译，见gaokun-android的docs/BUILDING.zh-CN.md。运行期间不要同时构建：crdroid-tree-fixes.py会把
@@ -121,8 +122,14 @@ v=$(head -n 1 "$DT/prebuilt-gk3boot/version")
 e=$(LC_ALL=C grep -ao 'gk3boot-[A-Za-z0-9._+-]*' "$DT/prebuilt-gk3boot/gk3boot.efi" | sort -u | tr '\n' ' ')
 [ "$e" = "gk3boot-$v " ] || die "prebuilt-gk3boot/version为 $v，gk3boot.efi中嵌入的是 ${e% }"
 python3 -I "$G/scripts/fetch-fcitx5.py" "$DT/prebuilt-apps/fcitx5" || die "无法获取fcitx5-android（见上）"
+# 设备树尚未带有prebuilt-apps/catshare/时（较早的设备仓库提交）跳过。
+catshare=
+if [ -d "$DT/prebuilt-apps/catshare" ]; then
+    python3 -I "$G/scripts/fetch-catshare.py" "$DT/prebuilt-apps/catshare" || die "无法获取CatShare（见上）"
+    catshare="、CatShare"
+fi
 python3 -I "$G/scripts/fetch-denoise-blobs.py" "$DT/denoise/prebuilt" || die "无法获取降噪服务所需的高通文件（见上）"
-ok "统一启动入口 $v、fcitx5-android与降噪服务所需的文件均已就位"
+ok "统一启动入口 $v、fcitx5-android${catshare}与降噪服务所需的文件均已就位"
 
 echo "═══ 5. patches/下的补丁 ═══"
 python3 "$G/scripts/crdroid-tree-fixes.py" "$T" || die "应用patches/下的补丁失败（见上）"

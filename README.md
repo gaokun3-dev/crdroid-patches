@@ -28,7 +28,7 @@ bash vendor/gaokun3-patches/scripts/prepare-tree.sh . --manifest <gaokun-android
 1. 核对本仓库、设备树、vendor仓库、gk3boot、libcamera与Mesa在local manifest钉住的提交上，且没有改动。
 2. 检查不由脚本获取的构建输入：内核（设备树的`prebuilt-boot/`，须恰好有一个DTB并开启指纹驱动）与开发构建所需的`adb_keys`。
 3. 检查设备树中的XML均可解析。
-4. 下载并校验不纳入版本控制的构建输入：统一启动入口（[`fetch-gk3boot.py`](scripts/fetch-gk3boot.py)，按设备树中的`prebuilt-gk3boot/gk3boot.lock`）、预装中文输入法fcitx5-android（[`fetch-fcitx5.py`](scripts/fetch-fcitx5.py)）与降噪服务所需的高通QNN运行库和CDSP外壳（[`fetch-denoise-blobs.py`](scripts/fetch-denoise-blobs.py)）。
+4. 下载并校验不纳入版本控制的构建输入：统一启动入口（[`fetch-gk3boot.py`](scripts/fetch-gk3boot.py)，按设备树中的`prebuilt-gk3boot/gk3boot.lock`）、预装中文输入法fcitx5-android（[`fetch-fcitx5.py`](scripts/fetch-fcitx5.py)）、预装互传应用CatShare（[`fetch-catshare.py`](scripts/fetch-catshare.py)，设备树带有`prebuilt-apps/catshare/`时）与降噪服务所需的高通QNN运行库和CDSP外壳（[`fetch-denoise-blobs.py`](scripts/fetch-denoise-blobs.py)）。
 5. 由[`crdroid-tree-fixes.py`](scripts/crdroid-tree-fixes.py)应用`patches/`下的补丁。项目已是“清单版本＋全部补丁”时不做改动；否则先恢复至清单版本，再按编号重新应用补丁，**这些项目中的本地改动与未跟踪文件会被清除，HEAD回到清单版本，本地提交不再参与构建**。`repo sync`因本地改动无法检出某个项目时，运行一次准备脚本即可将其恢复至清单版本。
 
 运行期间不要同时构建。
