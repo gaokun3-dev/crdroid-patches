@@ -59,6 +59,7 @@ bash vendor/gaokun3-patches/scripts/prepare-tree.sh . --manifest <gaokun-android
 | [`vendor-gapps/`](patches/vendor-gapps/) | MindTheGapps `vendor/gapps`（可选，未同步时跳过） | 去掉Google开机向导，以及与crDroid模块名、安装路径冲突的`libjni_latinimegoogle`、`google.xml`与`gms_fsverity_cert.der` |
 | [`build-make/`](patches/build-make/) | crDroid `build/make` | 构建指纹的变体段为`user`，与`ro.build.type`一致 |
 | [`frameworks-av/`](patches/frameworks-av/) | crDroid `frameworks/av`（Codec2） | 没有ION时，由gralloc分配的线性块照常映射 |
+| [`packages-modules-intentresolver/`](patches/packages-modules-intentresolver/) | crDroid `packages/modules/IntentResolver` | 分享界面支持默认固定的应用（由RRO配置，用户取消固定后不再恢复） |
 | [`packages-modules-wifi/`](patches/packages-modules-wifi/) | crDroid `packages/modules/Wifi` | 软件PNO只由overlay开启、新网络默认使用按网络固定的随机MAC地址 |
 | [`frameworks-opt-net-wifi/`](patches/frameworks-opt-net-wifi/) | crDroid `frameworks/opt/net/wifi`（WifiTrackerLib） | 没有保存配置的网络默认显示按网络固定的随机MAC地址 |
 | [`minigbm/`](patches/minigbm/) | AOSP `external/minigbm` | 所有平台的P010缓冲区均可用于显示 |
