@@ -49,7 +49,7 @@ bash vendor/gaokun3-patches/scripts/prepare-tree.sh . --manifest <gaokun-android
 
 | 目录 | 源码树中的项目 | 内容 |
 |---|---|---|
-| [`hardware-interfaces/`](patches/hardware-interfaces/) | AOSP `hardware/interfaces` | Audio AIDL primary HAL外设连接、麦克风地址、数据驱动采集、ALSA硬件定拍播放、低延迟块与period数、播放/采集厂商钩子、APEX命名空间、蓝牙HFP输出流、播放中切换输出设备；Wi-Fi HAL由SoC序列号派生稳定的出厂MAC地址 |
+| [`hardware-interfaces/`](patches/hardware-interfaces/) | AOSP `hardware/interfaces` | Audio AIDL primary HAL外设连接、麦克风地址、数据驱动采集、ALSA硬件定拍播放、低延迟块与period数、播放/采集厂商钩子、APEX命名空间、蓝牙HFP输出流、播放中切换输出设备、断开设备期间跳过的帧计入播放位置；Wi-Fi HAL由SoC序列号派生稳定的出厂MAC地址 |
 | [`drm-hwcomposer/`](patches/drm-hwcomposer/) | AOSP `external/drm_hwcomposer` | 10-bit客户端目标帧缓冲、内置屏sRGB/Display P3切换、压暗图层走GPU、内置屏HDR10/HLG声明、多余光标平面的警告每条管线只打印一次 |
 | [`v4l2-codec2/`](patches/v4l2-codec2/) | AOSP `external/v4l2_codec2` | 压缩输入队列设置最小分辨率、驱动推迟CAPTURE格式时不建立初始输出队列、设备节点扫描到`/dev/video63`、默认档次表加入10位档次、HEVC CSD合并入首帧、字节缓冲模式使用dmabuf ID、HDR静态元数据传递、编码器输入块CPU读用途、HEVC编码组件、单平面编码输入的缓冲长度、解码输入缓冲区按码流分配（需`linux-patches:patches/iris/0016`）、编码转换帧按驱动格式中的高分配、编码器宏块码率控制与GOP长度分开设置（需`linux-patches:patches/iris/0018`）、解码器丢弃重新分配前的复用帧、尺寸变化时上报画面尺寸、10位档次声明P010输出、编码器丢帧时完成对应的工作项、编码器release()时释放实例计数、轮询线程不再在POLLERR与POLLPRI上空转、解码器出错后停止轮询、VP9默认解码级别补上5.1与5.2、编码器HEVC Main 10与10位码流的色彩参数和HDR10元数据 |
 | [`tinyalsa/`](patches/tinyalsa/) | AOSP `external/tinyalsa_new` | `sw_params`从refined `hw_params`推导 |
