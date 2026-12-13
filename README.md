@@ -50,7 +50,7 @@ bash vendor/gaokun3-patches/scripts/prepare-tree.sh . --manifest <gaokun-android
 | 目录 | 源码树中的项目 | 内容 |
 |---|---|---|
 | [`hardware-interfaces/`](patches/hardware-interfaces/) | AOSP `hardware/interfaces` | Audio AIDL primary HAL外设连接、麦克风地址、数据驱动采集、ALSA硬件定拍播放、低延迟块与period数、播放/采集厂商钩子、APEX命名空间、蓝牙HFP输出流、播放中切换输出设备、断开设备期间跳过的帧计入播放位置、外接设备按连接类型与jack状态选择ALSA设备（DisplayPort音频）；Wi-Fi HAL由SoC序列号派生稳定的出厂MAC地址 |
-| [`drm-hwcomposer/`](patches/drm-hwcomposer/) | AOSP `external/drm_hwcomposer` | 10-bit客户端目标帧缓冲、内置屏sRGB/Display P3切换、压暗图层走GPU、内置屏HDR10/HLG声明、多余光标平面的警告每条管线只打印一次 |
+| [`drm-hwcomposer/`](patches/drm-hwcomposer/) | AOSP `external/drm_hwcomposer` | 10-bit客户端目标帧缓冲、内置屏sRGB/Display P3切换、压暗图层走GPU、内置屏HDR10/HLG声明、多余光标平面的警告每条管线只打印一次、为没有EDID的连接器（内置屏DSI）生成识别数据以接入多台外接显示器 |
 | [`v4l2-codec2/`](patches/v4l2-codec2/) | AOSP `external/v4l2_codec2` | 压缩输入队列设置最小分辨率、驱动推迟CAPTURE格式时不建立初始输出队列、设备节点扫描到`/dev/video63`、默认档次表加入10位档次、HEVC CSD合并入首帧、字节缓冲模式使用dmabuf ID、HDR静态元数据传递、编码器输入块CPU读用途、HEVC编码组件、单平面编码输入的缓冲长度、解码输入缓冲区按码流分配（需`linux-patches:patches/iris/0016`）、编码转换帧按驱动格式中的高分配、编码器宏块码率控制与GOP长度分开设置（需`linux-patches:patches/iris/0018`）、解码器丢弃重新分配前的复用帧、尺寸变化时上报画面尺寸、10位档次声明P010输出、编码器丢帧时完成对应的工作项、编码器release()时释放实例计数、轮询线程不再在POLLERR与POLLPRI上空转、解码器出错后停止轮询、VP9默认解码级别补上5.1与5.2、编码器HEVC Main 10与10位码流的色彩参数和HDR10元数据 |
 | [`tinyalsa/`](patches/tinyalsa/) | AOSP `external/tinyalsa_new` | `sw_params`从refined `hw_params`推导 |
 | [`frameworks-base/`](patches/frameworks-base/) | AOSP/crDroid `frameworks/base` | 开机20分钟后不再压缩全部系统进程、选定的应用在GL_VERSION中读到高通驱动版本（Parts的GPU驱动兼容设置）、启动最近任务的过渡带屏幕旋转时交给默认动画、侧边指纹提示支持左边缘的传感器、按应用开启的平行视界（兼容变更与窗口管理扩展库的规则转换，Parts的平行视界设置）、拖动分隔条时显示两侧页面的截图、自然方向为横屏的屏幕仍响应横屏请求、读取LineageSettings失败时system_server不再崩溃、应用进程重新读取`os.version`、只要有游戏位于前台就保持GAME电源模式、内屏的触屏优先与桌面优先只按用户的选择切换（Parts的桌面模式开关） |
