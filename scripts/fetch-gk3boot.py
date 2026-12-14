@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Fetch gk3boot.efi, fastboot.img and version from the gk3boot release pinned in
+"""Fetch gk3boot.efi, fastboot.img, gk3boot-stage1.efi and version from the gk3boot release pinned in
 prebuilt-gk3boot/gk3boot.lock of the device tree into that directory, which git ignores.
 
-The lock pins the version, the commit and the sha256 of both binaries; the commit must be the
+The lock pins the version, the commit and the sha256 of the binaries; gk3boot-stage1.efi (the first
+stage, from gk3boot 0.4.0 on) only when the lock has a line for it. The commit must be the
 revision of bootable/gk3boot in the source tree's .repo/local_manifests/local_manifest_gaokun3.xml
 (libgk3core is built from that checkout) and the commit the release was built from (its `commit`
 asset, kept next to the binaries). Every download is checked before it replaces anything.
@@ -26,6 +27,8 @@ import xml.etree.ElementTree as ET
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 URL = "https://github.com/gaokun3-dev/gk3boot/releases/download/v{version}/{name}"
 BINARIES = ("gk3boot.efi", "fastboot.img")
+# fetched when the lock pins it: releases before gk3boot 0.4.0 have no first stage
+OPTIONAL = ("gk3boot-stage1.efi",)
 
 
 def sha256(path):
@@ -51,7 +54,7 @@ def read_lock(path):
         sys.exit(f"{path}: version must be a release version like 0.2.1, not {v!r}")
     if not re.fullmatch(r"[0-9a-f]{40}", lock.get("commit", "")):
         sys.exit(f"{path}: commit must be a full commit id")
-    for name in BINARIES:
+    for name in BINARIES + tuple(n for n in OPTIONAL if n in lock):
         if not re.fullmatch(r"[0-9a-f]{64}", lock.get(name, "")):
             sys.exit(f"{path}: {name} must be a sha256")
     return lock
@@ -119,7 +122,7 @@ def main():
         sys.exit(f"gk3boot.lock pins commit {lock['commit']}, the manifest pins bootable/gk3boot at {rev}")
     version = lock["version"]
     bad = []
-    for name in BINARIES:
+    for name in BINARIES + tuple(n for n in OPTIONAL if n in lock):
         path = os.path.join(out, name)
         if os.path.isfile(path) and sha256(path) == lock[name]:
             continue
