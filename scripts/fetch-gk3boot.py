@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
-"""Fetch gk3boot.efi, fastboot.img, gk3boot-stage1.efi and version from the gk3boot release pinned in
+"""Fetch gk3boot.efi, gk3boot-stage1.efi, fastboot.img and version from the gk3boot release pinned in
 prebuilt-gk3boot/gk3boot.lock of the device tree into that directory, which git ignores.
 
-The lock pins the version, the commit and the sha256 of the binaries; gk3boot-stage1.efi (the first
-stage, from gk3boot 0.4.0 on) only when the lock has a line for it. The commit must be the
+The lock pins the version, the commit and the sha256 of the binaries. gk3boot.efi (the second stage,
+which the device tree puts into the boot image's second section, with the executor embedded) is always
+fetched; gk3boot-stage1.efi (the first stage, from gk3boot 0.4.0 on) and fastboot.img (the executor,
+a separate file in releases before the second stage moved into the boot image) only when the lock has
+a line for them. The commit must be the
 revision of bootable/gk3boot in the source tree's .repo/local_manifests/local_manifest_gaokun3.xml
 (libgk3core is built from that checkout) and the commit the release was built from (its `commit`
 asset, kept next to the binaries). Every download is checked before it replaces anything.
@@ -26,9 +29,10 @@ import xml.etree.ElementTree as ET
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 URL = "https://github.com/gaokun3-dev/gk3boot/releases/download/v{version}/{name}"
-BINARIES = ("gk3boot.efi", "fastboot.img")
-# fetched when the lock pins it: releases before gk3boot 0.4.0 have no first stage
-OPTIONAL = ("gk3boot-stage1.efi",)
+BINARIES = ("gk3boot.efi",)
+# fetched when the lock pins them: releases before gk3boot 0.4.0 have no first stage; the device tree
+# no longer needs fastboot.img once the executor is embedded in gk3boot.efi
+OPTIONAL = ("gk3boot-stage1.efi", "fastboot.img")
 
 
 def sha256(path):

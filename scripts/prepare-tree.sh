@@ -117,9 +117,10 @@ ok "设备树中的XML均可解析"
 
 echo "═══ 4. 不纳入版本控制的构建输入 ═══"
 python3 -I "$G/scripts/fetch-gk3boot.py" "$DT/prebuilt-gk3boot" || die "无法获取gk3boot.lock钉住的统一启动入口（见上）"
-# version决定ESP上的目录EFI/gk3boot/<version>/，须与二进制中的androidboot.bootloader=gk3boot-<version>一致。
+# version须与二进制中的androidboot.bootloader=gk3boot-<version>一致。发布版的版本串以数字开头；二进制里另有第二级的标记
+# gk3boot-second，按数字开头取就不会把它算进来。
 v=$(head -n 1 "$DT/prebuilt-gk3boot/version")
-e=$(LC_ALL=C grep -ao 'gk3boot-[A-Za-z0-9._+-]*' "$DT/prebuilt-gk3boot/gk3boot.efi" | sort -u | tr '\n' ' ')
+e=$(LC_ALL=C grep -ao 'gk3boot-[0-9][A-Za-z0-9._+-]*' "$DT/prebuilt-gk3boot/gk3boot.efi" | sort -u | tr '\n' ' ')
 [ "$e" = "gk3boot-$v " ] || die "prebuilt-gk3boot/version为 $v，gk3boot.efi中嵌入的是 ${e% }"
 python3 -I "$G/scripts/fetch-fcitx5.py" "$DT/prebuilt-apps/fcitx5" || die "无法获取fcitx5-android（见上）"
 # 设备树尚未带有prebuilt-apps/catshare/时（较早的设备仓库提交）跳过。
