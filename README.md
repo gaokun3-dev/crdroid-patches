@@ -26,7 +26,7 @@ bash vendor/gaokun3-patches/scripts/prepare-tree.sh . --manifest <gaokun-android
 须运行源码树中的这份脚本，而不是另行克隆的副本：打入的补丁与下载所依据的钉住版本都取自它所在的提交。`--manifest`可以省略；给出时先核对源码树中的local manifest与该文件相同，以免更新gaokun-android后忘记复制，按旧的钉住版本准备源码树。脚本依次完成以下步骤，任何一步失败即停止：
 
 1. 核对本仓库、设备树、vendor仓库、gk3boot、libcamera与Mesa在local manifest钉住的提交上，且没有改动。
-2. 检查不由脚本获取的构建输入：内核（设备树的`prebuilt-boot/`，须恰好有一个DTB并开启指纹驱动）与开发构建所需的`adb_keys`。
+2. 检查不由脚本获取的构建输入：内核（设备树的`prebuilt-boot/`，须恰好有一个DTB、开启指纹驱动，并带扬声器拉取模式所需的linux-patches:`patches/audio/0015`–`0018`）与开发构建所需的`adb_keys`。
 3. 检查设备树中的XML均可解析。
 4. 下载并校验不纳入版本控制的构建输入：统一启动入口（[`fetch-gk3boot.py`](scripts/fetch-gk3boot.py)，按设备树中的`prebuilt-gk3boot/gk3boot.lock`）、预装中文输入法fcitx5-android（[`fetch-fcitx5.py`](scripts/fetch-fcitx5.py)）、预装互传应用CatShare（[`fetch-catshare.py`](scripts/fetch-catshare.py)，设备树带有`prebuilt-apps/catshare/`时）与降噪服务所需的高通QNN运行库和CDSP外壳（[`fetch-denoise-blobs.py`](scripts/fetch-denoise-blobs.py)）。
 5. 由[`crdroid-tree-fixes.py`](scripts/crdroid-tree-fixes.py)应用`patches/`下的补丁。项目已是“清单版本＋全部补丁”时不做改动；否则先恢复至清单版本，再按编号重新应用补丁，**这些项目中的本地改动与未跟踪文件会被清除，HEAD回到清单版本，本地提交不再参与构建**。`repo sync`因本地改动无法检出某个项目时，运行一次准备脚本即可将其恢复至清单版本。
@@ -49,7 +49,7 @@ bash vendor/gaokun3-patches/scripts/prepare-tree.sh . --manifest <gaokun-android
 
 | 目录 | 源码树中的项目 | 内容 |
 |---|---|---|
-| [`hardware-interfaces/`](patches/hardware-interfaces/) | AOSP `hardware/interfaces` | Audio AIDL primary HAL外设连接、麦克风地址、数据驱动采集、ALSA硬件定拍播放、低延迟块与period数、播放/采集厂商钩子、APEX命名空间、蓝牙HFP输出流、播放中切换输出设备、断开设备期间跳过的帧计入播放位置、外接设备按连接类型与jack状态选择ALSA设备（DisplayPort音频）；Wi-Fi HAL由SoC序列号派生稳定的出厂MAC地址 |
+| [`hardware-interfaces/`](patches/hardware-interfaces/) | AOSP `hardware/interfaces` | Audio AIDL primary HAL外设连接、麦克风地址、数据驱动采集、ALSA硬件定拍播放、低延迟块与period数、播放/采集厂商钩子、APEX命名空间、蓝牙HFP输出流、播放中切换输出设备、断开设备期间跳过的帧计入播放位置、外接设备按连接类型与jack状态选择ALSA设备（DisplayPort音频）、按PCM单独设定播放period数；Wi-Fi HAL由SoC序列号派生稳定的出厂MAC地址 |
 | [`drm-hwcomposer/`](patches/drm-hwcomposer/) | AOSP `external/drm_hwcomposer` | 10-bit客户端目标帧缓冲、内置屏sRGB/Display P3切换、压暗图层走GPU、内置屏HDR10/HLG声明、多余光标平面的警告每条管线只打印一次、为没有EDID的连接器（内置屏DSI）生成识别数据以接入多台外接显示器、内置屏的首次模式设置推迟到第一帧（属性`vendor.hwc.drm.defer_first_modeset`，默认关闭）、旋转图层只设置一个旋转位，没有平面能旋转时只将旋转图层交给GPU合成 |
 | [`v4l2-codec2/`](patches/v4l2-codec2/) | AOSP `external/v4l2_codec2` | 压缩输入队列设置最小分辨率、驱动推迟CAPTURE格式时不建立初始输出队列、设备节点扫描到`/dev/video63`、默认档次表加入10位档次、HEVC CSD合并入首帧、字节缓冲模式使用dmabuf ID、HDR静态元数据传递、编码器输入块CPU读用途、HEVC编码组件、单平面编码输入的缓冲长度、解码输入缓冲区按码流分配（需`linux-patches:patches/iris/0016`）、编码转换帧按驱动格式中的高分配、编码器宏块码率控制与GOP长度分开设置（需`linux-patches:patches/iris/0018`）、解码器丢弃重新分配前的复用帧、尺寸变化时上报画面尺寸、10位档次声明P010输出、编码器丢帧时完成对应的工作项、编码器release()时释放实例计数、轮询线程不再在POLLERR与POLLPRI上空转、解码器出错后停止轮询、VP9默认解码级别补上5.1与5.2、编码器HEVC Main 10与10位码流的色彩参数和HDR10元数据 |
 | [`tinyalsa/`](patches/tinyalsa/) | AOSP `external/tinyalsa_new` | `sw_params`从refined `hw_params`推导 |

@@ -1,0 +1,50 @@
+From: Akisaira <akisaira@outlook.com>
+Subject: [PATCH] audio: aidl: alsa: per-PCM override of the output period count
+
+ro.vendor.audio.primary.out_period_count (patch 0011) sets the period
+count of every built-in output PCM. On gaokun3 the DSP graphs behind
+those PCMs now differ: the speaker stream (hw:0,1) runs its graph in
+pull mode, where the DSP reads the ring by itself 1 ms at a time and two
+periods suffice, while headphones and DisplayPort stay in write mode,
+where the DSP is fed period by period and needs three.
+
+Look up ro.vendor.audio.primary.out_period_count.<card>.<device> first
+and fall back to ro.vendor.audio.primary.out_period_count, so one PCM
+can run with fewer periods than the rest. The value is used as before:
+the block alsa_utils asked for is cut into that many periods. Both
+properties are read with the bounds 0..16, so a negative or absurd value
+counts as unset instead of turning into a huge unsigned count, and a
+per-PCM value below 2 defers to the global one.
+
+Origin: local
+Upstream-Status: Inappropriate [device-specific tuning]
+---
+ audio/aidl/default/alsa/UtilsAlsa.cpp | 13 ++++++++++---
+ 1 file changed, 10 insertions(+), 3 deletions(-)
+
+diff --git a/audio/aidl/default/alsa/UtilsAlsa.cpp b/audio/aidl/default/alsa/UtilsAlsa.cpp
+index 5a414c3..4877087 100644
+--- a/audio/aidl/default/alsa/UtilsAlsa.cpp
++++ b/audio/aidl/default/alsa/UtilsAlsa.cpp
+@@ -282,11 +282,18 @@ void applyGainToFloatBuffer(float* floatBuffer, const size_t bufferSizeBytes, co
+ // alsa_utils asked for (period_size * period_count) stays the same; only the number of periods it
+ // is cut into changes. The kernel may still round the period size up (q6apm-dai: multiples of 240
+ // frames for playback, so a 5 ms block cut into 3 gives 3 x 240 frames). Unset or below 2 keeps
+-// alsa_utils' choice.
++// alsa_utils' choice. ro.vendor.audio.primary.out_period_count.<card>.<device> overrides it for one
++// PCM: a front end whose DSP graph pulls from the ring (pull mode) runs with fewer periods than
++// one fed buffer by buffer.
+ void applyOutputPeriodCount(const DeviceProfile& deviceProfile, alsa_device_profile* profile) {
+     if (deviceProfile.direction != PCM_OUT) return;
+-    const unsigned periodCount = static_cast<unsigned>(
+-            ::android::base::GetIntProperty("ro.vendor.audio.primary.out_period_count", 0));
++    static const std::string kProperty = "ro.vendor.audio.primary.out_period_count";
++    const std::string perPcm = kProperty + "." + std::to_string(deviceProfile.card) + "." +
++                               std::to_string(deviceProfile.device);
++    // Values outside 0..16 read as unset; a per-PCM value below 2 defers to the global one.
++    int value = ::android::base::GetIntProperty(perPcm, 0, 0, 16);
++    if (value < 2) value = ::android::base::GetIntProperty(kProperty, 0, 0, 16);
++    const unsigned periodCount = static_cast<unsigned>(value);
+     struct pcm_config& config = profile->default_config;
+     if (periodCount < 2 || config.period_count == 0 || periodCount == config.period_count) return;
+     const unsigned blockFrames = config.period_size * config.period_count;
