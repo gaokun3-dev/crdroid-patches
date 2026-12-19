@@ -1,0 +1,192 @@
+From: Akisaira <akisaira@outlook.com>
+Subject: [PATCH] RouteController: prioritize bypassable VPN rules over UID
+ implicit rules
+
+When a bypassable VPN (allowBypass() without lockdown) is active, direct
+TCP and UDP sockets that call connect() from UIDs covered by the VPN
+bypass the tunnel interface and leave over the underlying physical
+interface instead. DNS lookups still reach the VPN because
+getNetworkForDnsLocked() sets explicitlySelected, and HTTP clients that
+honor the VPN's HttpProxy route over loopback, masking the bypass for
+most browser traffic while breaking direct socket traffic.
+
+With transport-based per-app firewall support, the companion
+ConnectivityService change (packages/modules/Connectivity commit
+2b414355b7) populates per-UID allowlist rules on the default physical
+network at subPriority 998 (in addition to AOSP per-UID preferences such
+as subPriority 40). In system/netd, commit 070a9d344b ("Firewall:
+Transport-based toggle support (2/3)") stopped
+NetworkController::getNetworkForConnectLocked() from setting the
+bypassable VPN's netId on connecting sockets so that split-tunnel and
+DNS-only bypassable VPNs (calyxos#1650) can fall through to per-UID
+physical rules without requiring PERMISSION_SYSTEM on
+RULE_PRIORITY_VPN_FALLTHROUGH. As a result, FwmarkServer::ON_CONNECT
+marks every non-explicit, non-protected socket with the physical
+network's netId, which immediately matches
+RULE_PRIORITY_UID_IMPLICIT_NETWORK + subPriority (22000..22999) before
+policy routing reaches RULE_PRIORITY_BYPASSABLE_VPN_NO_LOCAL_EXCLUSION
+(24000) or RULE_PRIORITY_BYPASSABLE_VPN_LOCAL_EXCLUSION (27000).
+
+Move the bypassable VPN and local-route exclusion rule bands
+(22000..25000) ahead of RULE_PRIORITY_UID_IMPLICIT_NETWORK and
+RULE_PRIORITY_IMPLICIT_NETWORK (26000..27000), preserving the ordering
+of local-route exclusion relative to both bypassable VPN bands:
+
+- Explicit network selection (15000/16000) and VpnService.protect()
+  (skipped by the 0x30000 VPN fwmark mask) still bypass the VPN.
+- Bypassable VPNs with excludeLocalRoutes disabled (22000) capture
+  non-explicit, non-protected sockets before per-UID physical implicit
+  rules (26000..26999).
+- Bypassable VPNs with excludeLocalRoutes enabled (25000) still yield
+  to RULE_PRIORITY_UID_LOCAL_ROUTES (23000..23998) for local subnets
+  while capturing non-local traffic ahead of 26000..26999.
+- Unmatched destinations in split-tunnel or DNS-only bypassable VPNs
+  continue to fall through to 26000..26999, preserving both calyxos#1650
+  and per-app transport firewall allowlists.
+- Because sockets connected before and after a bypassable VPN starts
+  carry the same physical netId mark, pre-existing connections for
+  VPN-routed destinations are pulled into the tunnel when the VPN comes
+  up (matching secure VPN behavior), while split-tunnel fallthrough
+  sockets survive VPN teardown.
+
+Moving RULE_PRIORITY_UID_LOCAL_ROUTES above
+RULE_PRIORITY_UID_IMPLICIT_NETWORK would allow an unscoped
+fwmark 0x0/0x10000 local-route rule on one physical network to intercept
+connected sockets implicitly bound to another physical network (per-UID
+default or handover), an UNREACHABLE_NET_ID network, or protected
+sockets even with no VPN active. Scope modifyUidLocalNetworkRule() to
+RULE_PRIORITY_UID_LOCAL_ROUTES + subPriority with protectedFromVpn = 0
+and explicit = 0 (mask 0x3ffff), installing matching rules for both the
+network's own netId (connected sockets) and NETID_UNSET (unconnected UDP
+sockets), and update verifyAppUidRules() in binder_test.cpp to match.
+
+Origin: local
+Upstream-Status: Pending
+---
+ server/RouteController.cpp | 29 +++++++++++++++++++++++++----
+ server/RouteController.h   | 21 +++++++++++----------
+ tests/binder_test.cpp      |  5 +++--
+ 3 files changed, 39 insertions(+), 16 deletions(-)
+
+diff --git a/server/RouteController.cpp b/server/RouteController.cpp
+index 2f0e8e2..4701010 100644
+--- a/server/RouteController.cpp
++++ b/server/RouteController.cpp
+@@ -873,7 +873,8 @@ int RouteController::modifyPhysicalNetwork(unsigned netId, const char* interface
+                 // Per-UID local network rules must always match per-app default network rules,
+                 // because their purpose is to allow the UIDs to use the default network for
+                 // local destinations within it.
+-                if (int ret = modifyUidLocalNetworkRule(interface, range.start, range.stop, add)) {
++                if (int ret = modifyUidLocalNetworkRule(netId, interface, range.start, range.stop,
++                                                        subPriority, add)) {
+                     return ret;
+                 }
+             }
+@@ -906,7 +907,8 @@ int RouteController::modifyPhysicalNetwork(unsigned netId, const char* interface
+     return 0;
+ }
+ 
+-int RouteController::modifyUidLocalNetworkRule(const char* interface, uid_t uidStart, uid_t uidEnd,
++int RouteController::modifyUidLocalNetworkRule(unsigned netId, const char* interface,
++                                               uid_t uidStart, uid_t uidEnd, int32_t subPriority,
+                                                bool add) {
+     uint32_t table = getRouteTableForInterface(interface, true /* local */);
+     if (table == RT_TABLE_UNSPEC) {
+@@ -921,15 +923,34 @@ int RouteController::modifyUidLocalNetworkRule(const char* interface, uid_t uidS
+     Fwmark fwmark;
+     Fwmark mask;
+ 
++    // Scope local-route exclusion to sockets eligible for bypassable VPN capture on this physical
++    // network (connected sockets marked with netId, or unconnected sockets with NETID_UNSET). This
++    // keeps RULE_PRIORITY_UID_LOCAL_ROUTES ahead of RULE_PRIORITY_BYPASSABLE_VPN_LOCAL_EXCLUSION
++    // without intercepting sockets bound to another physical or unreachable network, or sockets
++    // protected from VPN.
++    fwmark.netId = netId;
++    mask.netId = FWMARK_NET_ID_MASK;
++
+     fwmark.explicitlySelected = false;
+     mask.explicitlySelected = true;
+ 
++    fwmark.protectedFromVpn = false;
++    mask.protectedFromVpn = true;
++
+     // Access to this network is controlled by UID rules, not permission bits.
+     fwmark.permission = PERMISSION_NONE;
+     mask.permission = PERMISSION_NONE;
+ 
+-    return modifyIpRule(add ? RTM_NEWRULE : RTM_DELRULE, RULE_PRIORITY_UID_LOCAL_ROUTES, table,
+-                        fwmark.intValue, mask.intValue, IIF_LOOPBACK, OIF_NONE, uidStart, uidEnd);
++    const uint16_t action = add ? RTM_NEWRULE : RTM_DELRULE;
++    const int32_t priority = RULE_PRIORITY_UID_LOCAL_ROUTES + subPriority;
++    if (int ret = modifyIpRule(action, priority, table, fwmark.intValue, mask.intValue,
++                               IIF_LOOPBACK, OIF_NONE, uidStart, uidEnd)) {
++        return ret;
++    }
++
++    fwmark.netId = NETID_UNSET;
++    return modifyIpRule(action, priority, table, fwmark.intValue, mask.intValue, IIF_LOOPBACK,
++                        OIF_NONE, uidStart, uidEnd);
+ }
+ 
+ [[nodiscard]] static int modifyUidUnreachableRule(unsigned netId, uid_t uidStart, uid_t uidEnd,
+diff --git a/server/RouteController.h b/server/RouteController.h
+index d8393e7..dc0d57c 100644
+--- a/server/RouteController.h
++++ b/server/RouteController.h
+@@ -48,20 +48,21 @@ constexpr int32_t RULE_PRIORITY_EXPLICIT_NETWORK                  = 16000;
+ constexpr int32_t RULE_PRIORITY_OUTPUT_INTERFACE                  = 17000;
+ constexpr int32_t RULE_PRIORITY_LOCAL_NETWORK                     = 20000;
+ constexpr int32_t RULE_PRIORITY_TETHERING                         = 21000;
+-// Implicit rules for sockets that connected on a given network because the network was the default
+-// network for the UID.
+-constexpr int32_t RULE_PRIORITY_UID_IMPLICIT_NETWORK              = 22000;
+-constexpr int32_t RULE_PRIORITY_IMPLICIT_NETWORK                  = 23000;
+-constexpr int32_t RULE_PRIORITY_BYPASSABLE_VPN_NO_LOCAL_EXCLUSION = 24000;
++constexpr int32_t RULE_PRIORITY_BYPASSABLE_VPN_NO_LOCAL_EXCLUSION = 22000;
+ // Sets of rules used for excluding local routes from the VPN. Look up tables
+ // that contain directly-connected local routes taken from the default network.
+ // The first set is used for apps that have a per-UID default network. The rule
+ // UID ranges match those of the per-UID default network rule for that network.
+ // The second set has no UID ranges and is used for apps whose default network
+ // is the system default network network.
+-constexpr int32_t RULE_PRIORITY_UID_LOCAL_ROUTES                  = 25000;
+-constexpr int32_t RULE_PRIORITY_LOCAL_ROUTES                      = 26000;
+-constexpr int32_t RULE_PRIORITY_BYPASSABLE_VPN_LOCAL_EXCLUSION    = 27000;
++constexpr int32_t RULE_PRIORITY_UID_LOCAL_ROUTES                  = 23000;
++constexpr int32_t RULE_PRIORITY_LOCAL_ROUTES                      = 24000;
++constexpr int32_t RULE_PRIORITY_BYPASSABLE_VPN_LOCAL_EXCLUSION    = 25000;
++// Implicit rules for sockets that connected on a given network because the network was the default
++// network for the UID. Kept below bypassable VPN rules because getNetworkForConnectLocked() marks
++// sockets with the underlying physical network's netId rather than the bypassable VPN's netId.
++constexpr int32_t RULE_PRIORITY_UID_IMPLICIT_NETWORK              = 26000;
++constexpr int32_t RULE_PRIORITY_IMPLICIT_NETWORK                  = 27000;
+ constexpr int32_t RULE_PRIORITY_VPN_FALLTHROUGH                   = 28000;
+ constexpr int32_t RULE_PRIORITY_UID_DEFAULT_NETWORK               = 29000;
+ // Rule used when framework wants to disable default network from specified applications. There will
+@@ -237,8 +238,8 @@ public:
+     static void updateTableNamesFile() EXCLUDES(sInterfaceToTableLock);
+     static int modifyVpnLocalExclusionRule(bool add, const char* physicalInterface);
+ 
+-    static int modifyUidLocalNetworkRule(const char* interface, uid_t uidStart, uid_t uidEnd,
+-                                         bool add);
++    static int modifyUidLocalNetworkRule(unsigned netId, const char* interface, uid_t uidStart,
++                                         uid_t uidEnd, int32_t subPriority, bool add);
+     static bool isWithinIpv4LocalPrefix(const char* addrstr);
+     static int addFixedLocalRoutes(const char* interface);
+ };
+diff --git a/tests/binder_test.cpp b/tests/binder_test.cpp
+index 00e6aad..24f1642 100644
+--- a/tests/binder_test.cpp
++++ b/tests/binder_test.cpp
+@@ -4164,8 +4164,9 @@ void verifyAppUidRules(std::vector<bool>&& expectedResults, std::vector<UidRange
+             EXPECT_EQ(expectedResults[i],
+                       ipRuleExistsForRange(RULE_PRIORITY_UID_DEFAULT_NETWORK + subPriority,
+                                            uidRanges[i], action));
+-            EXPECT_EQ(expectedResults[i], ipRuleExistsForRange(RULE_PRIORITY_UID_LOCAL_ROUTES,
+-                                                               uidRanges[i], action_local));
++            EXPECT_EQ(expectedResults[i],
++                      ipRuleExistsForRange(RULE_PRIORITY_UID_LOCAL_ROUTES + subPriority,
++                                           uidRanges[i], action_local));
+         }
+     } else {
+         std::string action = "unreachable";

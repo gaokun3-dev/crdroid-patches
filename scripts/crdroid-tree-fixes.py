@@ -42,6 +42,7 @@ PROJECTS = {
     "packages-modules-intentresolver": "packages/modules/IntentResolver",
     "packages-modules-wifi": "packages/modules/Wifi",
     "system-core": "system/core",
+    "system-netd": "system/netd",
     "tinyalsa": "external/tinyalsa_new",
     "v4l2-codec2": "external/v4l2_codec2",
     "vendor-gapps": "vendor/gapps",

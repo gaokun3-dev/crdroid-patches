@@ -66,6 +66,7 @@ bash vendor/gaokun3-patches/scripts/prepare-tree.sh . --manifest <gaokun-android
 | [`webrtc/`](patches/webrtc/) | AOSP `external/webrtc` | 允许设备树使用`webrtc_audio_processing`（通话回声消除） |
 | [`packages-apps-lmofreeform/`](patches/packages-apps-lmofreeform/) | crDroid `packages/apps/LMOFreeform`（小窗，编入`services.jar`） | 新开小窗按屏幕形状而非旋转角决定横竖、调整大小后浮窗视图与小窗虚拟显示的尺寸保持一致、拖动缩放时横向窗口不再变为方形、小窗按应用要求的横竖方向确定形状 |
 | [`angle/`](patches/angle/) | AOSP `external/angle`（GLES驱动） | 导入RGB565外部缓冲区时不改用BGR565（上游回移；此前在Turnip上，经EGLImage导入的RGB565 AHardwareBuffer红蓝互换） |
+| [`system-netd/`](patches/system-netd/) | LineageOS `system/netd` | 将可绕过VPN与按UID本地路由排除规则置于按UID隐式物理网络规则之前，并按网络ID与子优先级限定本地路由规则，修复开启可绕过VPN时直连TCP/UDP流量绕过隧道的问题 |
 
 ## 编号与格式
 
