@@ -16,7 +16,7 @@
 #   1. 本仓库、设备树、vendor仓库、gk3boot、libcamera与Mesa在local manifest钉住的提交上，且没有改动或多出
 #      的文件（已忽略的构建输入除外）。其余项目由repo sync与第5步的crdroid-tree-fixes.py负责。
 #   2. 不由本脚本获取的构建输入：
-#      - 内核（prebuilt-boot/），已放入时检查只有一个DTB、开启了指纹驱动并带扬声器拉取模式所需的补丁，尚未放入时只提示；
+#      - 内核（prebuilt-boot/），已放入时检查只有一个DTB、开启了指纹驱动并带扬声器与有线耳机拉取模式所需的补丁，尚未放入时只提示；
 #      - 开发构建（GAOKUN3_DEV_BUILD=1）所需的adb_keys。
 #   3. 设备树中的XML均可解析（整包构建要到systemfeatures-gen-tool才会报错，约在开始后2分钟）。
 #   4. 获取并校验不纳入版本控制的构建输入：统一启动入口（fetch-gk3boot.py，另核对version与二进制中
@@ -88,9 +88,10 @@ if [ -f "$PB/vmlinuz.efi" ]; then
         die "无法读取prebuilt-boot/vmlinuz.efi的内核配置（见上）"
     grep -qx 'CONFIG_GAOKUN3_FPCMD=y' <<<"$kcfg" ||
         die "prebuilt-boot/vmlinuz.efi未开启CONFIG_GAOKUN3_FPCMD（指纹驱动）：用gaokun-android的scripts/kernel-prepare.sh重新配置并编译内核"
-    # vendor仓库的拓扑中扬声器为拉取模式，内核须带linux-patches:patches/audio/0015–0018；缺少时构建照样通过，
-    # 扬声器每次开始播放却会连续欠载重启数秒，欠载后还会回放环形缓冲里的旧数据。0017、0018没有可辨认的字符串，
-    # 以0015的报错文字与0016的线程名格式串代表这一组；镜像解压同scripts/extract-kconfig.py。
+    # vendor仓库的拓扑中扬声器与有线耳机为拉取模式，内核须带linux-patches:patches/audio/0015–0018；缺少时
+    # 构建照样通过，每次开始播放却会连续欠载重启数秒，欠载后还会回放环形缓冲里的旧数据。0017、0018没有可辨认的
+    # 字符串，以0015的报错文字与0016的线程名格式串代表这一组（2–3ms块另需0019，但0019在镜像中无独立字符串可检）；
+    # 镜像解压同scripts/extract-kconfig.py。
     kpull=$(python3 -I - "$PB/vmlinuz.efi" <<'PY'
 import gzip, struct, sys
 d = open(sys.argv[1], "rb").read()
@@ -101,8 +102,8 @@ print(int(b"Failed to start Rx worker" in d and b"q6apm_pp%d\0" in d))
 PY
     ) || die "无法读取prebuilt-boot/vmlinuz.efi的内核镜像（见上）"
     [ "$kpull" = 1 ] ||
-        die "prebuilt-boot/vmlinuz.efi缺少linux-patches:patches/audio/0015–0018（扬声器拉取模式所需）：用gaokun-android的scripts/kernel-prepare.sh按钉住的linux-patches重新准备并编译内核"
-    ok "内核：vmlinuz.efi与1个DTB，已开启指纹驱动，带扬声器拉取模式所需的补丁"
+        die "prebuilt-boot/vmlinuz.efi缺少linux-patches:patches/audio/0015–0018（扬声器与有线耳机拉取模式所需）：用gaokun-android的scripts/kernel-prepare.sh按钉住的linux-patches重新准备并编译内核"
+    ok "内核：vmlinuz.efi与1个DTB，已开启指纹驱动，带拉取模式音频所需的补丁（0015–0018）"
     KERNEL=1
 else
     echo "· prebuilt-boot/中尚无内核：构建前按prebuilt-boot/README.md编译并放入"
