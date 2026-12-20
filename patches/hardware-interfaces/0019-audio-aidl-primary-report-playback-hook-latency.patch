@@ -1,0 +1,201 @@
+From 498d08f243443441bbf55a0bdc1ff8aa5fb409cf Mon Sep 17 00:00:00 2001
+From: Akisaira <akisaira@outlook.com>
+Date: Mon, 21 Dec 2026 01:04:52 +0800
+Subject: [PATCH] audio: aidl: primary: report playback hook latency in
+ latencyMs and presentation position
+
+A vendor playback hook loaded via ro.vendor.audio.primary.playback_hook
+may insert a fixed look-ahead buffer before writing frames to ALSA
+(e.g. 144 frames / 3 ms for a look-ahead limiter). Without reporting
+that delay, AudioFlinger and A/V sync clients underestimate total output
+latency and see hardware presentation positions ahead of acoustic output
+by the look-ahead depth.
+
+Resolve an optional playback_hook_latency_frames(void*) symbol via
+dlsym() (defaulting to 0 when absent for backward compatibility with
+existing hooks):
+- In StreamPrimary::transfer(), add the rounded hook latency in
+  milliseconds to *latencyMs after transferPlaybackDirect() succeeds,
+  using 64-bit arithmetic clamped to INT32_MAX.
+- Pass playbackHookLatencyFrames() into StreamAlsaBase::refinePlaybackPosition()
+  and subtract it from the ALSA presented frame count before the
+  existing std::clamp(presented, mLastPlaybackPresented, position->frames),
+  keeping the reported position monotonic even if the hook toggles on
+  mid-stream and never below mPlaybackFramesAtOpen.
+
+Origin: local
+Upstream-Status: Inappropriate [device-specific DSP hook]
+---
+ audio/aidl/default/alsa/StreamAlsaBase.cpp    |  6 ++-
+ .../include/core-impl/StreamAlsaBase.h        |  6 ++-
+ .../default/include/core-impl/StreamPrimary.h |  6 ++-
+ audio/aidl/default/primary/StreamPrimary.cpp  | 38 +++++++++++++++++--
+ 4 files changed, 47 insertions(+), 9 deletions(-)
+
+diff --git a/audio/aidl/default/alsa/StreamAlsaBase.cpp b/audio/aidl/default/alsa/StreamAlsaBase.cpp
+index 2716708..d313041 100644
+--- a/audio/aidl/default/alsa/StreamAlsaBase.cpp
++++ b/audio/aidl/default/alsa/StreamAlsaBase.cpp
+@@ -202,7 +202,8 @@ ndk::ScopedAStatus StreamAlsaBase::setGain(float gain) {
+     return ::android::OK;
+ }
+ 
+-::android::status_t StreamAlsaBase::refinePlaybackPosition(StreamDescriptor::Position* position) {
++::android::status_t StreamAlsaBase::refinePlaybackPosition(StreamDescriptor::Position* position,
++                                                         uint32_t extraLatencyFrames) {
+     // In standby everything the client handed over has been played out or discarded.
+     if (mAlsaDeviceProxies.empty()) return ::android::OK;
+     // Unlike refinePosition(), do not overwrite the proxy's transfer counter with the client's:
+@@ -216,7 +217,8 @@ ndk::ScopedAStatus StreamAlsaBase::setGain(float gain) {
+         0) {
+         presented = mPlaybackFramesAtOpen + mPlaybackFramesDropped +
+                     static_cast<int64_t>(std::min<uint64_t>(
+-                            alsaFrames, std::numeric_limits<int64_t>::max() / 2));
++                            alsaFrames, std::numeric_limits<int64_t>::max() / 2)) -
++                    static_cast<int64_t>(extraLatencyFrames);
+         position->timeNs = audio_utils_ns_from_timespec(&timestamp);
+     }
+     // Otherwise ALSA is not running (not started yet, or in an underrun): nothing new has been
+diff --git a/audio/aidl/default/include/core-impl/StreamAlsaBase.h b/audio/aidl/default/include/core-impl/StreamAlsaBase.h
+index dc10885..11b93b8 100644
+--- a/audio/aidl/default/include/core-impl/StreamAlsaBase.h
++++ b/audio/aidl/default/include/core-impl/StreamAlsaBase.h
+@@ -17,6 +17,7 @@
+ #pragma once
+ 
+ #include <atomic>
++#include <cstdint>
+ #include <optional>
+ #include <vector>
+ 
+@@ -69,7 +70,10 @@ class StreamAlsaBase : public StreamCommonImpl {
+                                                size_t* actualFrameCount, int32_t* latencyMs);
+     // Replaces the client-side frame count in 'position' with the frame that is being presented
+     // by the hardware, and the time with the ALSA timestamp of that reading.
+-    ::android::status_t refinePlaybackPosition(StreamDescriptor::Position* position);
++    // 'extraLatencyFrames' accounts for fixed look-ahead latency inserted before ALSA (such as
++    // a playback hook), subtracted before clamping so the reported position stays monotonic.
++    ::android::status_t refinePlaybackPosition(StreamDescriptor::Position* position,
++                                               uint32_t extraLatencyFrames = 0);
+ 
+     const size_t mBufferSizeFrames;
+     const size_t mFrameSizeBytes;
+diff --git a/audio/aidl/default/include/core-impl/StreamPrimary.h b/audio/aidl/default/include/core-impl/StreamPrimary.h
+index a1152eb..fb1568a 100644
+--- a/audio/aidl/default/include/core-impl/StreamPrimary.h
++++ b/audio/aidl/default/include/core-impl/StreamPrimary.h
+@@ -16,6 +16,7 @@
+ 
+ #pragma once
+ 
++#include <cstdint>
+ #include <mutex>
+ #include <vector>
+ 
+@@ -75,10 +76,11 @@ class StreamPrimary : public StreamAlsaMonoPipe {
+ 
+     bool isStubStreamOnWorker() const { return mCurrAlsaDeviceId == kStubDeviceId; }
+ 
+-    // Playback only: opens / closes the vendor playback hook (see StreamPrimary.cpp) for the
+-    // ALSA device the stream has just opened.
++    // Playback only: opens / closes / queries the vendor playback hook (see StreamPrimary.cpp)
++    // for the ALSA device the stream has just opened.
+     void openPlaybackHook();
+     void closePlaybackHook();
++    uint32_t playbackHookLatencyFrames() const;
+     // Playback only: moves an open stream to the ALSA device chosen by the latest
+     // 'setConnectedDevices', which only records it.
+     ::android::status_t followPlaybackDevice();
+diff --git a/audio/aidl/default/primary/StreamPrimary.cpp b/audio/aidl/default/primary/StreamPrimary.cpp
+index 7ba47fe..0848863 100644
+--- a/audio/aidl/default/primary/StreamPrimary.cpp
++++ b/audio/aidl/default/primary/StreamPrimary.cpp
+@@ -18,7 +18,9 @@
+ 
+ #include <algorithm>
+ #include <cctype>
++#include <cstdint>
+ #include <cstdio>
++#include <limits>
+ #include <map>
+ #include <optional>
+ #include <string>
+@@ -60,12 +62,14 @@ constexpr int64_t kFirstCaptureBlockTimeoutNs = 500 * NANOS_PER_MILLISECOND;
+ //                            int pcmFormat);   // nullptr: not interested in this stream
+ //   void playback_hook_process(void* handle, void* buffer, size_t frameCount);  // in place
+ //   void playback_hook_close(void* handle);
+-// All three are called on the stream's worker thread. The library has to be loadable from
++//   uint32_t playback_hook_latency_frames(void* handle);  // optional, lock-free; 0 if absent
++// All are called on the stream's worker thread. The library has to be loadable from
+ // this APEX's isolated linker namespace, i.e. from a directory its linker config permits.
+ struct PlaybackHookLib {
+     void* (*open)(int, int, int, int, int);
+     void (*process)(void*, void*, size_t);
+     void (*close)(void*);
++    uint32_t (*latencyFrames)(void*) = nullptr;
+ };
+ 
+ const PlaybackHookLib* getPlaybackHookLib() {
+@@ -83,7 +87,9 @@ const PlaybackHookLib* getPlaybackHookLib() {
+                         dlsym(handle, "playback_hook_open")),
+                 reinterpret_cast<void (*)(void*, void*, size_t)>(
+                         dlsym(handle, "playback_hook_process")),
+-                reinterpret_cast<void (*)(void*)>(dlsym(handle, "playback_hook_close"))};
++                reinterpret_cast<void (*)(void*)>(dlsym(handle, "playback_hook_close")),
++                reinterpret_cast<uint32_t (*)(void*)>(
++                        dlsym(handle, "playback_hook_latency_frames"))};
+         if (l->open == nullptr || l->process == nullptr || l->close == nullptr) {
+             LOG(ERROR) << "playback hook: " << path << " lacks the playback_hook_* functions";
+             delete l;
+@@ -291,7 +297,21 @@ StreamPrimary::~StreamPrimary() {
+         if (mPlaybackHook != nullptr) {
+             getPlaybackHookLib()->process(mPlaybackHook, buffer, frameCount);
+         }
+-        return transferPlaybackDirect(buffer, frameCount, actualFrameCount, latencyMs);
++        const ::android::status_t status =
++                transferPlaybackDirect(buffer, frameCount, actualFrameCount, latencyMs);
++        if (status == ::android::OK && latencyMs != nullptr && mSampleRate > 0) {
++            const uint32_t hookFrames = playbackHookLatencyFrames();
++            if (hookFrames > 0) {
++                const uint64_t rate = static_cast<uint64_t>(mSampleRate);
++                const uint64_t hookMs =
++                        (static_cast<uint64_t>(hookFrames) * 1000ULL + rate / 2) / rate;
++                const uint64_t baseMs = *latencyMs > 0 ? static_cast<uint64_t>(*latencyMs) : 0;
++                const uint64_t totalMs = baseMs + hookMs;
++                *latencyMs = static_cast<int32_t>(std::min<uint64_t>(
++                        totalMs, static_cast<uint64_t>(std::numeric_limits<int32_t>::max())));
++            }
++        }
++        return status;
+     }
+     // This is a workaround for the emulator implementation which has a host-side buffer
+     // and is not being able to achieve real-time behavior similar to ADSPs (b/302587331).
+@@ -330,7 +350,9 @@ StreamPrimary::~StreamPrimary() {
+     // Playback: the position maintained by the Stream class counts every frame the client has
+     // handed over, including the ones still queued in the ALSA buffer (a whole buffer at most).
+     // Report what the hardware is playing instead.
+-    if (!mIsInput && !isStubStreamOnWorker()) return refinePlaybackPosition(position);
++    if (!mIsInput && !isStubStreamOnWorker()) {
++        return refinePlaybackPosition(position, playbackHookLatencyFrames());
++    }
+     // Capture: since not all data is actually sent to the HAL, use the position maintained by
+     // Stream class which accounts for all frames passed from / to the client.
+     // A capture hook delays the audio: the frames the client has got were captured that much
+@@ -411,6 +433,14 @@ void StreamPrimary::closePlaybackHook() {
+     mPlaybackHook = nullptr;
+ }
+ 
++uint32_t StreamPrimary::playbackHookLatencyFrames() const {
++    if (mPlaybackHook == nullptr) return 0;
++    const PlaybackHookLib* lib = getPlaybackHookLib();
++    return (lib != nullptr && lib->latencyFrames != nullptr)
++                   ? lib->latencyFrames(mPlaybackHook)
++                   : 0;
++}
++
+ ::android::status_t StreamPrimary::followPlaybackDevice() {
+     // The framework reroutes an active stream without putting it into standby first: when wired
+     // headphones are plugged in or out during playback, the stream stays active and only gets a
+-- 
+2.53.0
+
