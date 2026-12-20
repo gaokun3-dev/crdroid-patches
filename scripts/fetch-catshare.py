@@ -17,8 +17,8 @@ import sys
 import tempfile
 import urllib.request
 
-URL = "https://github.com/gaokun3-dev/CatShare/releases/download/v1.6-gk3.1/app-release.apk"
-SHA256 = "aa653b6441eef942664ce8390667fbc4364aa79b94e98d2c3e07ceb8f3e90778"
+URL = "https://github.com/gaokun3-dev/CatShare/releases/download/v1.6-gk3.2/app-release.apk"
+SHA256 = "6f94676bbeb5cb839e4502a4c7f5744cfc74cab639904196f21ef2c2db7fe987"
 NAME = "CatShare.apk"
 
 
