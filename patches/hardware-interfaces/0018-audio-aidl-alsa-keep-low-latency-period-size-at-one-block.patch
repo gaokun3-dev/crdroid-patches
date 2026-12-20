@@ -1,0 +1,121 @@
+From: Akisaira <akisaira@outlook.com>
+Subject: [PATCH] audio: aidl: alsa: keep low-latency output period size at one HAL block and prefill before start
+
+profile_fill_builtin_device_info() divides bufferFrameCount by
+period_count, and applyOutputPeriodCount() preserved that subdivision.
+That only yielded full-block periods because q6apm-dai rounded every
+playback period up to 240 frames (5 ms): a 240-frame block split into
+2 periods requested 120 frames and was rounded up to 240.
+
+Once pull-mode playback allows a 48-frame (1 ms) period step, dividing
+by period_count breaks low-latency configurations:
+- 5 ms (240 frames) / 2 = 120 -> rounded to 144 (2 x 144 = 288 frames)
+- 3 ms (144 frames) / 2 = 72  -> rounded to 96  (2 x 96 = 192 frames)
+- 2 ms (96 frames)  / 2 = 48  -> exact 48       (2 x 48 = 96 frames, zero headroom)
+
+In addition, tinyalsa defaults start_threshold to period_count *
+period_size / 2. For two 2 ms or 3 ms periods this starts the pull-mode
+DSP after the first write with only 2-3 ms in the ring, which underruns
+immediately on startup and triggers a ~20 ms restart loop.
+
+For low-latency direct playback (HAL blocks shorter than 20 ms, where
+FastMixer is active):
+1. Set period_size to bufferFrameCount so each ALSA period holds one
+   HAL write block (standard >= 20 ms blocks keep the subdivided layout,
+   and write-mode PCMs continue to be rounded up by q6apm-dai's 240-frame
+   step).
+2. Set start_threshold to period_count * period_size so the ring is
+   filled before the PCM starts, without adding steady-state latency
+   (tinyalsa/0002 scales this full-buffer threshold up to the refined
+   buffer_size when the kernel rounds period_size up).
+
+Origin: local
+Upstream-Status: Inappropriate [device-specific tuning]
+---
+ audio/aidl/default/alsa/UtilsAlsa.cpp | 52 ++++++++++++++++++---------
+ 1 file changed, 36 insertions(+), 16 deletions(-)
+
+diff --git a/audio/aidl/default/alsa/UtilsAlsa.cpp b/audio/aidl/default/alsa/UtilsAlsa.cpp
+index 4877087..d8d2351 100644
+--- a/audio/aidl/default/alsa/UtilsAlsa.cpp
++++ b/audio/aidl/default/alsa/UtilsAlsa.cpp
+@@ -278,14 +278,16 @@ void applyGainToFloatBuffer(float* floatBuffer, const size_t bufferSizeBytes, co
+ // gaokun3: alsa_utils takes the period count of every built-in device from
+ // ro.hardware.audio.tinyalsa.period_count, playback and capture alike. Playback can run with fewer
+ // periods than capture needs (the capture hook processes 85 ms blocks while the ALSA buffer keeps
+-// filling), so ro.vendor.audio.primary.out_period_count sets it for output devices only. The block
+-// alsa_utils asked for (period_size * period_count) stays the same; only the number of periods it
+-// is cut into changes. The kernel may still round the period size up (q6apm-dai: multiples of 240
+-// frames for playback, so a 5 ms block cut into 3 gives 3 x 240 frames). Unset or below 2 keeps
+-// alsa_utils' choice. ro.vendor.audio.primary.out_period_count.<card>.<device> overrides it for one
+-// PCM: a front end whose DSP graph pulls from the ring (pull mode) runs with fewer periods than
+-// one fed buffer by buffer.
+-void applyOutputPeriodCount(const DeviceProfile& deviceProfile, alsa_device_profile* profile) {
++// filling), so ro.vendor.audio.primary.out_period_count sets it for output devices only.
++// ro.vendor.audio.primary.out_period_count.<card>.<device> overrides it for one PCM: a front end
++// whose DSP graph pulls from the ring (pull mode) runs with fewer periods than one fed buffer by
++// buffer. For low-latency direct playback (< 20 ms blocks, where FastMixer is active), keep each
++// ALSA period at least one HAL write block (bufferFrameCount) rather than dividing it by
++// period_count: with a 48-frame (1 ms) pull-mode period step, dividing a 96- or 144-frame block
++// by 2 (or 144 by 3) would shrink the ALSA ring below two blocks (down to one block). Standard (>= 20 ms) blocks keep
++// the subdivided layout.
++void applyOutputPeriodCount(const DeviceProfile& deviceProfile, alsa_device_profile* profile,
++                            size_t bufferFrameCount) {
+     if (deviceProfile.direction != PCM_OUT) return;
+     static const std::string kProperty = "ro.vendor.audio.primary.out_period_count";
+     const std::string perPcm = kProperty + "." + std::to_string(deviceProfile.card) + "." +
+@@ -293,15 +295,22 @@ void applyOutputPeriodCount(const DeviceProfile& deviceProfile, alsa_device_prof
+     // Values outside 0..16 read as unset; a per-PCM value below 2 defers to the global one.
+     int value = ::android::base::GetIntProperty(perPcm, 0, 0, 16);
+     if (value < 2) value = ::android::base::GetIntProperty(kProperty, 0, 0, 16);
+-    const unsigned periodCount = static_cast<unsigned>(value);
+     struct pcm_config& config = profile->default_config;
+-    if (periodCount < 2 || config.period_count == 0 || periodCount == config.period_count) return;
+-    const unsigned blockFrames = config.period_size * config.period_count;
+-    config.period_count = periodCount;
+-    config.period_size = blockFrames / periodCount;
++    if (config.period_count == 0) return;
++    const unsigned periodCount = value >= 2 ? static_cast<unsigned>(value) : config.period_count;
++    const size_t lowLatencyLimitFrames = config.rate / 50;  // 20 ms (960 frames at 48 kHz)
++    if (bufferFrameCount > 0 && bufferFrameCount < lowLatencyLimitFrames) {
++        config.period_count = periodCount;
++        config.period_size = static_cast<unsigned>(bufferFrameCount);
++    } else {
++        if (periodCount == config.period_count) return;
++        const unsigned blockFrames = config.period_size * config.period_count;
++        config.period_count = periodCount;
++        config.period_size = blockFrames / periodCount;
++    }
+     profile->min_period_size = profile->max_period_size = config.period_size;
+-    LOG(DEBUG) << __func__ << ": address=" << deviceProfile << " period_count " << periodCount
+-               << ", period_size " << config.period_size;
++    LOG(DEBUG) << __func__ << ": address=" << deviceProfile << " period_count "
++               << config.period_count << ", period_size " << config.period_size;
+ }
+ 
+ }  // namespace
+@@ -442,12 +451,23 @@ DeviceProxy openProxyForAttachedDevice(const DeviceProfile& deviceProfile,
+     if (!profile_fill_builtin_device_info(proxy.getProfile(), pcmConfig, bufferFrameCount)) {
+         LOG(FATAL) << __func__ << ": failed to init for built-in device, address=" << deviceProfile;
+     }
+-    applyOutputPeriodCount(deviceProfile, proxy.getProfile());
++    applyOutputPeriodCount(deviceProfile, proxy.getProfile(), bufferFrameCount);
+     if (int err = proxy_prepare_from_default_config(proxy.get(), proxy.getProfile()); err != 0) {
+         LOG(FATAL) << __func__ << ": fail to prepare for device address=" << deviceProfile
+                    << " error=" << err;
+         return DeviceProxy();
+     }
++    // For low-latency direct playback (< 20 ms blocks), prefill the configured periods before
++    // starting the PCM. tinyalsa otherwise defaults start_threshold to buffer_size / 2, which for
++    // two 2-3 ms periods starts the pull-mode DSP after a single write (only 2-3 ms in the ring),
++    // causing an immediate startup XRUN and restart loop.
++    if (deviceProfile.direction == PCM_OUT) {
++        struct pcm_config& alsaConfig = proxy.get()->alsa_config;
++        if (bufferFrameCount > 0 && bufferFrameCount < alsaConfig.rate / 50) {
++            alsaConfig.start_threshold =
++                    static_cast<unsigned long>(alsaConfig.period_count) * alsaConfig.period_size;
++        }
++    }
+     if (int err = proxy_open(proxy.get()); err != 0) {
+         LOG(ERROR) << __func__ << ": failed to open device, address=" << deviceProfile
+                    << " error=" << err;
