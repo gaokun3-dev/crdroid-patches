@@ -79,7 +79,7 @@ bash vendor/gaokun3-patches/scripts/prepare-tree.sh . --manifest <gaokun-android
 
 ## 提交改动
 
-目前AOSP补丁的改动仍以PR提交至gaokun-android的`dev`分支（`patches/android/`），由维护者同步至本仓库；gaokun-android的`dev`分支改用本仓库后，改为直接向本仓库的`lineage-24.0`分支提交PR。
+请直接向本仓库的`lineage-24.0`分支提交PR；合入后在gaokun-android的`manifests/local_manifest_gaokun3.xml`中更新本仓库的锁定提交。
 
 ## 许可
 

@@ -5,7 +5,8 @@ This repository holds the crDroid / LineageOS patch queue and the source-tree pr
 ## 1. Repository Scope & Boundaries
 
 - **This repository (`crdroid-patches`)**: `patches/<project>/` (changes to AOSP/crDroid projects outside the device tree, one directory per project), [`scripts/crdroid-tree-fixes.py`](scripts/crdroid-tree-fixes.py) (applies them), [`scripts/prepare-tree.sh`](scripts/prepare-tree.sh) (prepares a source tree after every `repo sync`), and the fetch scripts for untracked build inputs (`scripts/fetch-*.py`).
-- **[gaokun-android](https://github.com/gaokun3-dev/gaokun-android)**: `manifests/local_manifest_gaokun3.xml` (pins this repository and its siblings by commit), BakaSU and e2fsprogs patches, kernel preparation, installers, release scripts and cross-layer documentation (`docs/dev/`).
+- **[gaokun-android](https://github.com/gaokun3-dev/gaokun-android)**: `manifests/local_manifest_gaokun3.xml` (pins this repository and its siblings by commit), kernel preparation and release scripts (`scripts/`), and cross-layer documentation (`docs/dev/`).
+- **[installer](https://github.com/gaokun3-dev/installer)**: Live and Windows installers and the e2fsprogs patch for the bundled `mke2fs.exe`.
 - **[android_device_huawei_gaokun3](https://github.com/gaokun3-dev/android_device_huawei_gaokun3)**: The device tree. Anything that a device-tree mechanism (overlay, property, product variable, own module) can do belongs there, not in a patch.
 - **[libcamera](https://github.com/gaokun3-dev/libcamera)** and **[mesa](https://github.com/gaokun3-dev/mesa)** are forks: changes to `external/libcamera` and `external/mesa3d` are commits there, not patches here.
 - **[linux-patches](https://github.com/gaokun3-dev/linux-patches)**: Kernel patches.
