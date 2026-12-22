@@ -1,0 +1,205 @@
+From 6de6f7b4cc6c760948063dcae239d7d8d5f6bd5f Mon Sep 17 00:00:00 2001
+From: Akisaira <akisaira@outlook.com>
+Date: Tue, 22 Dec 2026 19:10:30 +0800
+Subject: [PATCH] bluetooth: add 176.4 and 192 kHz A2DP sample rate options
+
+BluetoothCodecConfig and AbstractBluetoothDialogPreferenceController's
+SAMPLE_RATES already include SAMPLE_RATE_176400 and SAMPLE_RATE_192000,
+and the Bluetooth audio HAL supports 192 kHz streams for codecs such as
+LHDCv5. However, the Developer options sample rate dialog only exposes
+indices 0 through 4 (default, 44.1, 48.0, 88.2, and 96.0 kHz), causing
+176.4 and 192.0 kHz to log "Unsupported config" in
+convertCfgToBtnIndex(), fall back to the default summary, and remain
+unselectable.
+
+Add radio buttons for 176.4 kHz (index 5) and 192.0 kHz (index 6) to
+bluetooth_audio_sample_rate_dialog.xml and map them in
+BluetoothSampleRateDialogPreferenceController. Populate any missing
+trailing entries in mRadioButtonStrings and mSummaryStrings up to
+mRadioButtonIds.size() from a translatable="false" string-array in
+Settings rather than modifying SettingsLib's
+bluetooth_a2dp_codec_sample_rate_* arrays across all locale files, so
+every locale keeps mRadioButtonStrings.size() equal to
+mRadioButtonIds.size() (required by BaseBluetoothDialogPreference's
+onBindDialogView()) while staying safe if SettingsLib adds those rates
+later. Update the corresponding Robolectric tests.
+
+Origin: local
+Upstream-Status: Pending
+---
+ .../bluetooth_audio_sample_rate_dialog.xml    |  8 +++++
+ res/values/arrays.xml                         |  6 ++++
+ .../BluetoothSampleRateDialogPreference.java  | 31 ++++++++++++++-----
+ ...hSampleRateDialogPreferenceController.java | 12 +++++++
+ ...pleRateDialogPreferenceControllerTest.java | 14 +++++++++
+ ...uetoothSampleRateDialogPreferenceTest.java | 15 +++++++++
+ 6 files changed, 78 insertions(+), 8 deletions(-)
+
+diff --git a/res/layout/bluetooth_audio_sample_rate_dialog.xml b/res/layout/bluetooth_audio_sample_rate_dialog.xml
+index 03bbe48..f2cd2b7 100644
+--- a/res/layout/bluetooth_audio_sample_rate_dialog.xml
++++ b/res/layout/bluetooth_audio_sample_rate_dialog.xml
+@@ -50,6 +50,14 @@
+             <include
+                 android:id="@+id/bluetooth_audio_sample_rate_960"
+                 layout="@layout/preference_widget_dialog_radiobutton"/>
++
++            <include
++                android:id="@+id/bluetooth_audio_sample_rate_1764"
++                layout="@layout/preference_widget_dialog_radiobutton"/>
++
++            <include
++                android:id="@+id/bluetooth_audio_sample_rate_1920"
++                layout="@layout/preference_widget_dialog_radiobutton"/>
+         </RadioGroup>
+ 
+         <include
+diff --git a/res/values/arrays.xml b/res/values/arrays.xml
+index be9875b..efda469 100644
+--- a/res/values/arrays.xml
++++ b/res/values/arrays.xml
+@@ -307,6 +307,12 @@
+         <item>2</item>
+     </string-array>
+ 
++    <!-- Bluetooth developer settings: Additional A2DP sample rates appended to SettingsLib's list -->
++    <string-array name="bluetooth_a2dp_codec_sample_rate_extra" translatable="false">
++        <item>176.4 kHz</item>
++        <item>192.0 kHz</item>
++    </string-array>
++
+     <!-- Match this with drawable.wifi_signal. --> <skip />
+     <!-- Wi-Fi settings. The signal strength a Wi-Fi network has. -->
+     <string-array name="wifi_signal">
+diff --git a/src/com/android/settings/development/bluetooth/BluetoothSampleRateDialogPreference.java b/src/com/android/settings/development/bluetooth/BluetoothSampleRateDialogPreference.java
+index 71eda79..627be35 100644
+--- a/src/com/android/settings/development/bluetooth/BluetoothSampleRateDialogPreference.java
++++ b/src/com/android/settings/development/bluetooth/BluetoothSampleRateDialogPreference.java
+@@ -22,6 +22,8 @@ import android.widget.RadioGroup;
+ 
+ import com.android.settings.R;
+ 
++import java.util.List;
++
+ /**
+  * Dialog preference to set the Bluetooth A2DP config of sample rate
+  */
+@@ -61,15 +63,28 @@ public class BluetoothSampleRateDialogPreference extends BaseBluetoothDialogPref
+         mRadioButtonIds.add(R.id.bluetooth_audio_sample_rate_480);
+         mRadioButtonIds.add(R.id.bluetooth_audio_sample_rate_882);
+         mRadioButtonIds.add(R.id.bluetooth_audio_sample_rate_960);
+-        String[] stringArray = context.getResources().getStringArray(
+-                com.android.settingslib.R.array.bluetooth_a2dp_codec_sample_rate_titles);
+-        for (int i = 0; i < stringArray.length; i++) {
+-            mRadioButtonStrings.add(stringArray[i]);
++        mRadioButtonIds.add(R.id.bluetooth_audio_sample_rate_1764);
++        mRadioButtonIds.add(R.id.bluetooth_audio_sample_rate_1920);
++        String[] extraRates = context.getResources().getStringArray(
++                R.array.bluetooth_a2dp_codec_sample_rate_extra);
++        populateStrings(mRadioButtonStrings, context.getResources().getStringArray(
++                com.android.settingslib.R.array.bluetooth_a2dp_codec_sample_rate_titles),
++                extraRates);
++        populateStrings(mSummaryStrings, context.getResources().getStringArray(
++                com.android.settingslib.R.array.bluetooth_a2dp_codec_sample_rate_summaries),
++                extraRates);
++    }
++
++    private void populateStrings(List<String> target, String[] baseStrings, String[] extraRates) {
++        for (int i = 0; i < baseStrings.length; i++) {
++            target.add(baseStrings[i]);
+         }
+-        stringArray = context.getResources().getStringArray(
+-                com.android.settingslib.R.array.bluetooth_a2dp_codec_sample_rate_summaries);
+-        for (int i = 0; i < stringArray.length; i++) {
+-            mSummaryStrings.add(stringArray[i]);
++        int missing = mRadioButtonIds.size() - target.size();
++        if (missing > 0) {
++            int start = Math.max(0, extraRates.length - missing);
++            for (int i = start; i < extraRates.length; i++) {
++                target.add(extraRates[i]);
++            }
+         }
+     }
+ }
+diff --git a/src/com/android/settings/development/bluetooth/BluetoothSampleRateDialogPreferenceController.java b/src/com/android/settings/development/bluetooth/BluetoothSampleRateDialogPreferenceController.java
+index 9e4b99e..1af8478 100644
+--- a/src/com/android/settings/development/bluetooth/BluetoothSampleRateDialogPreferenceController.java
++++ b/src/com/android/settings/development/bluetooth/BluetoothSampleRateDialogPreferenceController.java
+@@ -77,6 +77,12 @@ public class BluetoothSampleRateDialogPreferenceController extends
+             case 4:
+                 sampleRateValue = BluetoothCodecConfig.SAMPLE_RATE_96000;
+                 break;
++            case 5:
++                sampleRateValue = BluetoothCodecConfig.SAMPLE_RATE_176400;
++                break;
++            case 6:
++                sampleRateValue = BluetoothCodecConfig.SAMPLE_RATE_192000;
++                break;
+             default:
+                 break;
+         }
+@@ -124,6 +130,12 @@ public class BluetoothSampleRateDialogPreferenceController extends
+             case BluetoothCodecConfig.SAMPLE_RATE_96000:
+                 index = 4;
+                 break;
++            case BluetoothCodecConfig.SAMPLE_RATE_176400:
++                index = 5;
++                break;
++            case BluetoothCodecConfig.SAMPLE_RATE_192000:
++                index = 6;
++                break;
+             default:
+                 Log.e(TAG, "Unsupported config:" + config);
+                 break;
+diff --git a/tests/robotests/src/com/android/settings/development/bluetooth/BluetoothSampleRateDialogPreferenceControllerTest.java b/tests/robotests/src/com/android/settings/development/bluetooth/BluetoothSampleRateDialogPreferenceControllerTest.java
+index b37a212..a5e7b56 100644
+--- a/tests/robotests/src/com/android/settings/development/bluetooth/BluetoothSampleRateDialogPreferenceControllerTest.java
++++ b/tests/robotests/src/com/android/settings/development/bluetooth/BluetoothSampleRateDialogPreferenceControllerTest.java
+@@ -131,6 +131,20 @@ public class BluetoothSampleRateDialogPreferenceControllerTest {
+ 
+         mController.writeConfigurationValues(4);
+         verify(mBluetoothA2dpConfigStore).setSampleRate(BluetoothCodecConfig.SAMPLE_RATE_96000);
++
++        mController.writeConfigurationValues(5);
++        verify(mBluetoothA2dpConfigStore).setSampleRate(BluetoothCodecConfig.SAMPLE_RATE_176400);
++
++        mController.writeConfigurationValues(6);
++        verify(mBluetoothA2dpConfigStore).setSampleRate(BluetoothCodecConfig.SAMPLE_RATE_192000);
++    }
++
++    @Test
++    public void convertCfgToBtnIndex_176400And192000() {
++        assertThat(mController.convertCfgToBtnIndex(BluetoothCodecConfig.SAMPLE_RATE_176400))
++                .isEqualTo(5);
++        assertThat(mController.convertCfgToBtnIndex(BluetoothCodecConfig.SAMPLE_RATE_192000))
++                .isEqualTo(6);
+     }
+ 
+     @Test
+diff --git a/tests/robotests/src/com/android/settings/development/bluetooth/BluetoothSampleRateDialogPreferenceTest.java b/tests/robotests/src/com/android/settings/development/bluetooth/BluetoothSampleRateDialogPreferenceTest.java
+index 10222cf..da5d7e3 100644
+--- a/tests/robotests/src/com/android/settings/development/bluetooth/BluetoothSampleRateDialogPreferenceTest.java
++++ b/tests/robotests/src/com/android/settings/development/bluetooth/BluetoothSampleRateDialogPreferenceTest.java
+@@ -47,4 +47,19 @@ public class BluetoothSampleRateDialogPreferenceTest {
+         assertThat(mPreference.getRadioButtonGroupId())
+                 .isEqualTo(R.id.bluetooth_audio_sample_rate_radio_group);
+     }
++
++    @Test
++    public void initialize_includes1764And1920SampleRates() {
++        assertThat(mPreference.mRadioButtonIds).hasSize(7);
++        assertThat(mPreference.mRadioButtonStrings).hasSize(7);
++        assertThat(mPreference.mSummaryStrings).hasSize(7);
++        assertThat(mPreference.mRadioButtonIds.get(5))
++                .isEqualTo(R.id.bluetooth_audio_sample_rate_1764);
++        assertThat(mPreference.mRadioButtonIds.get(6))
++                .isEqualTo(R.id.bluetooth_audio_sample_rate_1920);
++        assertThat(mPreference.mRadioButtonStrings.get(5)).isEqualTo("176.4 kHz");
++        assertThat(mPreference.mRadioButtonStrings.get(6)).isEqualTo("192.0 kHz");
++        assertThat(mPreference.mSummaryStrings.get(5)).isEqualTo("176.4 kHz");
++        assertThat(mPreference.mSummaryStrings.get(6)).isEqualTo("192.0 kHz");
++    }
+ }
+-- 
+2.53.0
+

@@ -1,0 +1,65 @@
+From 8bd7b93b5866a66836a7e3133f74bbada8c69be5 Mon Sep 17 00:00:00 2001
+From: Akisaira <akisaira@outlook.com>
+Date: Tue, 22 Dec 2026 19:10:27 +0800
+Subject: [PATCH] a2dp: only disable LHDCv5 when A2DP offload is enabled
+
+crDroid commit 856e0f158f ("Bluetooth: Disable the LHDCv5 codec")
+removed the com_android_bluetooth_flags_lhdc_codec_support() check and
+unconditionally marked BTAV_A2DP_CODEC_INDEX_SOURCE_LHDCV5 as disabled
+in A2dpCodecs::init() because Qualcomm split-A2DP offload and PAL have
+no LHDCv5 encoder and fail stream startup with -EINVAL.
+
+That also disables LHDCv5 on devices that do not use A2DP hardware
+offload (or where the user disables offload in Developer options), even
+though the host software encoder (liblhdcv5_encoder) handles LHDCv5
+directly without involving split-A2DP or PAL.
+
+Check the same offload properties used by
+ConfigInterfaceImpl::isA2DPOffloadEnabled() in btif
+(ro.bluetooth.a2dp_offload.supported &&
+!persist.bluetooth.a2dp_offload.disabled) and disable LHDCv5 only when
+the lhdc_codec_support flag is off or A2DP offload is actually enabled.
+
+Origin: local
+Upstream-Status: Pending
+---
+ system/stack/a2dp/a2dp_codec_config.cc | 15 +++++++++++----
+ 1 file changed, 11 insertions(+), 4 deletions(-)
+
+diff --git a/system/stack/a2dp/a2dp_codec_config.cc b/system/stack/a2dp/a2dp_codec_config.cc
+index e40beed..7285bef 100644
+--- a/system/stack/a2dp/a2dp_codec_config.cc
++++ b/system/stack/a2dp/a2dp_codec_config.cc
+@@ -652,6 +652,9 @@ bool A2dpCodecs::init() {
+   std::lock_guard<std::recursive_mutex> lock(codec_mutex_);
+ 
+   bool opus_enabled = osi_property_get_bool("persist.bluetooth.opus.enabled", false);
++  bool a2dp_offload_enabled =
++          osi_property_get_bool("ro.bluetooth.a2dp_offload.supported", false) &&
++          !osi_property_get_bool("persist.bluetooth.a2dp_offload.disabled", false);
+ 
+   for (int i = BTAV_A2DP_CODEC_INDEX_MIN; i < BTAV_A2DP_CODEC_INDEX_MAX; i++) {
+     btav_a2dp_codec_index_t codec_index = static_cast<btav_a2dp_codec_index_t>(i);
+@@ -681,11 +684,15 @@ bool A2dpCodecs::init() {
+ 
+     // No Qualcomm SoC advertises LHDC in the split A2DP feature mask (see
+     // BTM_SPLIT_A2DP_SOURCE_* in btm_vendor_types.h) and PAL has no software encoder to fall
+-    // back on, so once LHDCv5 is negotiated configure_a2dp_encoder_format() rejects it and
+-    // every pal_stream_start() fails with -EINVAL, taking all playback down with it.
+-    if (codec_index == BTAV_A2DP_CODEC_INDEX_SOURCE_LHDCV5) {
++    // back on, so once LHDCv5 is negotiated with A2DP offload enabled,
++    // configure_a2dp_encoder_format() rejects it and every pal_stream_start() fails with -EINVAL,
++    // taking all playback down with it. When A2DP offload is disabled, host software encoding
++    // handles LHDCv5 directly.
++    if (codec_index == BTAV_A2DP_CODEC_INDEX_SOURCE_LHDCV5 &&
++        (!com_android_bluetooth_flags_lhdc_codec_support() || a2dp_offload_enabled)) {
+       codec_priority = BTAV_A2DP_CODEC_PRIORITY_DISABLED;
+-      log::info("LHDCv5 codec disabled");
++      log::info("LHDCv5 codec disabled (flag={}, a2dp_offload={})",
++                com_android_bluetooth_flags_lhdc_codec_support(), a2dp_offload_enabled);
+     }
+ 
+     A2dpCodecConfig* codec_config = A2dpCodecConfig::createCodec(codec_index, codec_priority);
+-- 
+2.53.0
+

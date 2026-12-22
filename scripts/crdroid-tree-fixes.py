@@ -39,6 +39,8 @@ PROJECTS = {
     "hexagonrpc": "external/hexagonrpc",
     "minigbm": "external/minigbm",
     "packages-apps-lmofreeform": "packages/apps/LMOFreeform",
+    "packages-apps-settings": "packages/apps/Settings",
+    "packages-modules-bluetooth": "packages/modules/Bluetooth",
     "packages-modules-intentresolver": "packages/modules/IntentResolver",
     "packages-modules-wifi": "packages/modules/Wifi",
     "system-core": "system/core",

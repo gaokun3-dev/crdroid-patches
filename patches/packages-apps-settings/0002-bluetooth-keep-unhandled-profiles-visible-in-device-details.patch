@@ -1,0 +1,340 @@
+From 4029d509a6261c4532d9f40262ea84d2d791e9df Mon Sep 17 00:00:00 2001
+From: Akisaira <akisaira@outlook.com>
+Date: Tue, 22 Dec 2026 19:12:32 +0800
+Subject: [PATCH] bluetooth: keep unhandled profiles visible in device details
+
+FastPair's DeviceSettingsConfigProvider can return a fallback layout
+whose main page includes a BluetoothProfilesItem with
+INVISIBLE_PROFILES set (typically HEADSET, A2DP, and
+A2dpProfileHighQualityAudio) while omitting DEVICE_SETTING_ID_MORE_SETTINGS
+or providing no matching BluetoothProfilesItem in moreSettingsItems.
+BluetoothDetailsConfigurableFragment.updateLayoutInternal() passes
+invisibleProfiles straight to BluetoothDetailsProfilesController, so
+Phone calls, Media audio, and HD audio disappear from Settings with no
+subpage to access them.
+
+When applying a BluetoothProfilesItem on DeviceDetailsMainFragment, keep
+a profile key in the invisible list only if the main page contains a
+DEVICE_SETTING_ID_MORE_SETTINGS entry and the more-settings layout
+contains a matching BluetoothProfilesItem that does not itself hide that
+profile key. Leave invisibleProfiles unchanged on
+DeviceDetailsMoreSettingsFragment so profiles already shown on the main
+page stay deduplicated. Add Robolectric tests covering missing
+MoreSettings, missing profiles item, grouped partial handling, and
+DeviceDetailsMoreSettingsFragment pass-through.
+
+Origin: local
+Upstream-Status: Pending
+---
+ .../BluetoothDetailsConfigurableFragment.kt   |  65 ++++++-
+ ...luetoothDetailsConfigurableFragmentTest.kt | 176 ++++++++++++++++++
+ 2 files changed, 238 insertions(+), 3 deletions(-)
+
+diff --git a/src/com/android/settings/bluetooth/BluetoothDetailsConfigurableFragment.kt b/src/com/android/settings/bluetooth/BluetoothDetailsConfigurableFragment.kt
+index 9835684..b75bcbd 100644
+--- a/src/com/android/settings/bluetooth/BluetoothDetailsConfigurableFragment.kt
++++ b/src/com/android/settings/bluetooth/BluetoothDetailsConfigurableFragment.kt
+@@ -26,6 +26,7 @@ import android.os.Bundle
+ import android.os.UserManager
+ import android.util.Log
+ import android.view.View
++import androidx.annotation.VisibleForTesting
+ import androidx.core.graphics.drawable.toDrawable
+ import androidx.lifecycle.ViewModelProvider
+ import androidx.lifecycle.lifecycleScope
+@@ -50,6 +51,7 @@ import com.android.settings.spa.preference.ComposePreference
+ import com.android.settingslib.PrimarySwitchPreference
+ import com.android.settingslib.bluetooth.CachedBluetoothDevice
+ import com.android.settingslib.bluetooth.LocalBluetoothManager
++import com.android.settingslib.bluetooth.devicesettings.DeviceSettingId
+ import com.android.settingslib.bluetooth.devicesettings.shared.model.DeviceSettingActionModel
+ import com.android.settingslib.bluetooth.devicesettings.shared.model.DeviceSettingConfigNodeModel
+ import com.android.settingslib.bluetooth.devicesettings.shared.model.DeviceSettingIcon
+@@ -196,6 +198,12 @@ abstract class BluetoothDetailsConfigurableFragment :
+                     constructLayout(originalDisplayOrder)
+                     return
+                 }
++        val moreSettingsLayout =
++            if (fragmentType is FragmentTypeModel.DeviceDetailsMainFragment) {
++                viewModel.getNodes(FragmentTypeModel.DeviceDetailsMoreSettingsFragment)
++            } else {
++                null
++            }
+         pageLayout.traverse { parent, settingItem ->
+             if (settingItem is DeviceSettingConfigNodeModel.Item.BuiltinItem) {
+                 findPreference<Preference>(settingItem.preferenceKey)?.let { pref ->
+@@ -203,9 +211,14 @@ abstract class BluetoothDetailsConfigurableFragment :
+                         settingItem
+                             is DeviceSettingConfigNodeModel.Item.BuiltinItem.BluetoothProfilesItem
+                     ) {
+-                        use(BluetoothDetailsProfilesController::class.java)?.run {
+-                            setInvisibleProfiles(settingItem.invisibleProfiles)
+-                        }
++                        val invisibleProfiles =
++                            filterMainInvisibleProfiles(
++                                fragmentType,
++                                pageLayout,
++                                moreSettingsLayout,
++                                settingItem,
++                            )
++                        applyInvisibleProfiles(invisibleProfiles)
+                     }
+                     logItemShown(pref.key, pref.isVisible)
+                 }
+@@ -214,6 +227,52 @@ abstract class BluetoothDetailsConfigurableFragment :
+         constructLayout(pageLayout)
+     }
+ 
++    @VisibleForTesting
++    protected open fun applyInvisibleProfiles(invisibleProfiles: List<String>) {
++        use(BluetoothDetailsProfilesController::class.java)?.run {
++            setInvisibleProfiles(invisibleProfiles)
++        }
++    }
++
++    private fun filterMainInvisibleProfiles(
++        fragmentType: FragmentTypeModel,
++        pageLayout: DeviceSettingLayout,
++        moreSettingsLayout: DeviceSettingLayout?,
++        settingItem: DeviceSettingConfigNodeModel.Item.BuiltinItem.BluetoothProfilesItem,
++    ): List<String> {
++        if (
++            fragmentType !is FragmentTypeModel.DeviceDetailsMainFragment ||
++                settingItem.invisibleProfiles.isEmpty()
++        ) {
++            return settingItem.invisibleProfiles
++        }
++        var hasMoreSettings = false
++        pageLayout.traverse { _, item ->
++            if (
++                item is DeviceSettingConfigNodeModel.Item.AppProvidedItem &&
++                    item.settingId == DeviceSettingId.DEVICE_SETTING_ID_MORE_SETTINGS
++            ) {
++                hasMoreSettings = true
++            }
++        }
++        if (!hasMoreSettings || moreSettingsLayout == null) {
++            return emptyList()
++        }
++        var moreSettingsProfiles:
++            DeviceSettingConfigNodeModel.Item.BuiltinItem.BluetoothProfilesItem? =
++            null
++        moreSettingsLayout.traverse { _, moreItem ->
++            if (
++                moreItem is DeviceSettingConfigNodeModel.Item.BuiltinItem.BluetoothProfilesItem &&
++                    moreItem.preferenceKey == settingItem.preferenceKey
++            ) {
++                moreSettingsProfiles = moreItem
++            }
++        }
++        val moreProfiles = moreSettingsProfiles ?: return emptyList()
++        return settingItem.invisibleProfiles.filter { it !in moreProfiles.invisibleProfiles }
++    }
++
+     private fun listenToAppProvidedSettingChanges(
+         container: PreferenceGroup,
+         settingId: Int,
+diff --git a/tests/robotests/src/com/android/settings/bluetooth/BluetoothDetailsConfigurableFragmentTest.kt b/tests/robotests/src/com/android/settings/bluetooth/BluetoothDetailsConfigurableFragmentTest.kt
+index fb5b087..14da2d6 100644
+--- a/tests/robotests/src/com/android/settings/bluetooth/BluetoothDetailsConfigurableFragmentTest.kt
++++ b/tests/robotests/src/com/android/settings/bluetooth/BluetoothDetailsConfigurableFragmentTest.kt
+@@ -521,6 +521,175 @@ class BluetoothDetailsConfigurableFragmentTest {
+         }
+     }
+ 
++    @Test
++    fun setPreferenceDisplayOrderToMainFragment_invisibleProfilesWithoutMoreSettings_keepsVisible() =
++        buildFragment {
++            testScope.runTest {
++                whenever(repository.getDeviceSettingsConfig(cachedDevice))
++                    .thenReturn(
++                        DeviceSettingConfigModel(
++                            DeviceSettingLayout(
++                                listOf(
++                                    DeviceSettingConfigNodeModel.Item.BuiltinItem
++                                        .BluetoothProfilesItem(
++                                            DeviceSettingId.DEVICE_SETTING_ID_BLUETOOTH_PROFILES,
++                                            false,
++                                            "key1",
++                                            listOf(
++                                                "HEADSET",
++                                                "A2DP",
++                                                "A2dpProfileHighQualityAudio",
++                                            ),
++                                        )
++                                )
++                            ),
++                            DeviceSettingLayout(),
++                            null,
++                        )
++                    )
++
++                fragment.requestUpdateLayout(FragmentTypeModel.DeviceDetailsMainFragment)
++                runCurrent()
++
++                assertThat(fragment.appliedInvisibleProfiles).isEmpty()
++            }
++        }
++
++    @Test
++    fun setPreferenceDisplayOrderToMainFragment_moreSettingsWithoutProfiles_keepsVisible() =
++        buildFragment {
++            testScope.runTest {
++                whenever(repository.getDeviceSettingsConfig(cachedDevice))
++                    .thenReturn(
++                        DeviceSettingConfigModel(
++                            DeviceSettingLayout(
++                                listOf(
++                                    DeviceSettingConfigNodeModel.Item.BuiltinItem
++                                        .BluetoothProfilesItem(
++                                            DeviceSettingId.DEVICE_SETTING_ID_BLUETOOTH_PROFILES,
++                                            false,
++                                            "key1",
++                                            listOf("HEADSET", "A2DP"),
++                                        ),
++                                    DeviceSettingConfigNodeModel.Item.AppProvidedItem(
++                                        DeviceSettingId.DEVICE_SETTING_ID_MORE_SETTINGS,
++                                        highlighted = false,
++                                    ),
++                                )
++                            ),
++                            DeviceSettingLayout(
++                                listOf(
++                                    DeviceSettingConfigNodeModel.Item.BuiltinItem.CommonBuiltinItem(
++                                        1,
++                                        false,
++                                        "key2",
++                                    )
++                                )
++                            ),
++                            null,
++                        )
++                    )
++
++                fragment.requestUpdateLayout(FragmentTypeModel.DeviceDetailsMainFragment)
++                runCurrent()
++
++                assertThat(fragment.appliedInvisibleProfiles).isEmpty()
++            }
++        }
++
++    @Test
++    fun setPreferenceDisplayOrderToMainFragment_moreSettingsHandlesSubset_hidesOnlyHandled() =
++        buildFragment {
++            testScope.runTest {
++                whenever(repository.getDeviceSettingsConfig(cachedDevice))
++                    .thenReturn(
++                        DeviceSettingConfigModel(
++                            DeviceSettingLayout(
++                                listOf(
++                                    DeviceSettingConfigNodeModel.Item.BuiltinItem
++                                        .BluetoothProfilesItem(
++                                            DeviceSettingId.DEVICE_SETTING_ID_BLUETOOTH_PROFILES,
++                                            false,
++                                            "key1",
++                                            listOf(
++                                                "HEADSET",
++                                                "A2DP",
++                                                "A2dpProfileHighQualityAudio",
++                                            ),
++                                        ),
++                                    DeviceSettingConfigNodeModel.Group(
++                                        "group_main",
++                                        null,
++                                        listOf(
++                                            DeviceSettingConfigNodeModel.Item.AppProvidedItem(
++                                                DeviceSettingId.DEVICE_SETTING_ID_MORE_SETTINGS,
++                                                highlighted = false,
++                                            )
++                                        ),
++                                    ),
++                                )
++                            ),
++                            DeviceSettingLayout(
++                                listOf(
++                                    DeviceSettingConfigNodeModel.Group(
++                                        "group_more",
++                                        null,
++                                        listOf(
++                                            DeviceSettingConfigNodeModel.Item.BuiltinItem
++                                                .BluetoothProfilesItem(
++                                                    DeviceSettingId
++                                                        .DEVICE_SETTING_ID_BLUETOOTH_PROFILES,
++                                                    false,
++                                                    "key1",
++                                                    listOf("HEADSET"),
++                                                )
++                                        ),
++                                    )
++                                )
++                            ),
++                            null,
++                        )
++                    )
++
++                fragment.requestUpdateLayout(FragmentTypeModel.DeviceDetailsMainFragment)
++                runCurrent()
++
++                assertThat(fragment.appliedInvisibleProfiles)
++                    .containsExactly("A2DP", "A2dpProfileHighQualityAudio")
++                    .inOrder()
++            }
++        }
++
++    @Test
++    fun setPreferenceDisplayOrderToMoreSettingsFragment_invisibleProfiles_unchanged() =
++        buildFragment {
++            testScope.runTest {
++                whenever(repository.getDeviceSettingsConfig(cachedDevice))
++                    .thenReturn(
++                        DeviceSettingConfigModel(
++                            DeviceSettingLayout(),
++                            DeviceSettingLayout(
++                                listOf(
++                                    DeviceSettingConfigNodeModel.Item.BuiltinItem
++                                        .BluetoothProfilesItem(
++                                            DeviceSettingId.DEVICE_SETTING_ID_BLUETOOTH_PROFILES,
++                                            false,
++                                            "key1",
++                                            listOf("PBAP"),
++                                        )
++                                )
++                            ),
++                            null,
++                        )
++                    )
++
++                fragment.requestUpdateLayout(FragmentTypeModel.DeviceDetailsMoreSettingsFragment)
++                runCurrent()
++
++                assertThat(fragment.appliedInvisibleProfiles).containsExactly("PBAP")
++            }
++        }
++
+     private fun buildFragment(address: String? = DEVICE_ADDRESS, r: (() -> Unit)) {
+         ActivityScenario.launch(EmptyFragmentActivity::class.java).use { activityScenario ->
+             activityScenario.onActivity { activity: EmptyFragmentActivity ->
+@@ -560,6 +729,8 @@ class BluetoothDetailsConfigurableFragmentTest {
+     }
+ 
+     class TestConfigurableFragment : BluetoothDetailsConfigurableFragment() {
++        var appliedInvisibleProfiles: List<String>? = null
++
+         protected override fun getPreferenceScreenResId(): Int {
+             return R.xml.bluetooth_fake_settings
+         }
+@@ -571,6 +742,11 @@ class BluetoothDetailsConfigurableFragmentTest {
+         override fun getMetricsCategory(): Int {
+             return 0
+         }
++
++        protected override fun applyInvisibleProfiles(invisibleProfiles: List<String>) {
++            appliedInvisibleProfiles = invisibleProfiles
++            super.applyInvisibleProfiles(invisibleProfiles)
++        }
+     }
+ 
+     private companion object {
+-- 
+2.53.0
+
