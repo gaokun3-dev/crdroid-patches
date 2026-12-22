@@ -67,6 +67,8 @@ bash vendor/gaokun3-patches/scripts/prepare-tree.sh . --manifest <gaokun-android
 | [`packages-apps-lmofreeform/`](patches/packages-apps-lmofreeform/) | crDroid `packages/apps/LMOFreeform`（小窗，编入`services.jar`） | 新开小窗按屏幕形状而非旋转角决定横竖、调整大小后浮窗视图与小窗虚拟显示的尺寸保持一致、拖动缩放时横向窗口不再变为方形、小窗按应用要求的横竖方向确定形状 |
 | [`angle/`](patches/angle/) | AOSP `external/angle`（GLES驱动） | 导入RGB565外部缓冲区时不改用BGR565（上游回移；此前在Turnip上，经EGLImage导入的RGB565 AHardwareBuffer红蓝互换） |
 | [`system-netd/`](patches/system-netd/) | LineageOS `system/netd` | 将可绕过VPN与按UID本地路由排除规则置于按UID隐式物理网络规则之前，并按网络ID与子优先级限定本地路由规则，修复开启可绕过VPN时直连TCP/UDP流量绕过隧道的问题 |
+| [`packages-modules-bluetooth/`](patches/packages-modules-bluetooth/) | crDroid `packages/modules/Bluetooth` | 仅在启用A2DP硬件卸载时禁用LHDCv5，非卸载设备继续通过主机软件编码器启用LHDCv5 |
+| [`packages-apps-settings/`](patches/packages-apps-settings/) | crDroid `packages/apps/Settings` | 开发者选项的蓝牙A2DP采样率对话框增加176.4/192.0 kHz选项；蓝牙设备详情主页面在缺少“更多设置”入口或子页未显示对应配置文件时保留配置文件开关可见 |
 
 ## 编号与格式
 
