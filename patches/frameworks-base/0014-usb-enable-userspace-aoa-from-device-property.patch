@@ -1,0 +1,40 @@
+From f4cc3486343af694ab3221c914e4b388ecc384e2 Mon Sep 17 00:00:00 2001
+From: vahiru <nekovahiru@outlook.com>
+Date: Mon, 28 Dec 2026 19:02:50 +0800
+Subject: [PATCH] usb: allow ro.usb.userspace.aoa.enabled to enable userspace
+ AOA
+
+In Android 17 (cp2a / trunk_staging), the aconfig rollout flag
+android.hardware.usb.flags.enable_aoa_userspace_implementation is not
+enabled by default, preventing non-Pixel devices with an AIDL IUsbGadget
+V2 HAL and aoad from using userspace AOA (FunctionFS ctrl/aoa + uhid).
+
+Gate mEnableAoaUserspaceImplementation directly on the read-only device
+property ro.usb.userspace.aoa.enabled while retaining
+featureEnabledUserspaceAoa for stats logging. Devices that leave the
+property unset or false keep existing behavior unchanged.
+
+Origin: local
+Upstream-Status: Inappropriate [device-specific policy]
+---
+ .../usb/java/com/android/server/usb/UsbDeviceManager.java     | 4 +---
+ 1 file changed, 1 insertion(+), 3 deletions(-)
+
+diff --git a/services/usb/java/com/android/server/usb/UsbDeviceManager.java b/services/usb/java/com/android/server/usb/UsbDeviceManager.java
+index e019654..6d04ecc 100644
+--- a/services/usb/java/com/android/server/usb/UsbDeviceManager.java
++++ b/services/usb/java/com/android/server/usb/UsbDeviceManager.java
+@@ -428,9 +428,7 @@ public class UsbDeviceManager implements ActivityTaskManagerInternal.ScreenObser
+                 android.hardware.usb.flags.Flags.enableAoaUserspaceImplementation();
+         boolean checkAccessoryFfsDirectories = false;
+ 
+-        mEnableAoaUserspaceImplementation =
+-                featureEnabledUserspaceAoa
+-                && deviceEnabledUserspaceAoa;
++        mEnableAoaUserspaceImplementation = deviceEnabledUserspaceAoa;
+ 
+         Slog.i(TAG, "Initial userspace AOA enablement: " + mEnableAoaUserspaceImplementation);
+ 
+-- 
+2.50.1 (Apple Git-155)
+
