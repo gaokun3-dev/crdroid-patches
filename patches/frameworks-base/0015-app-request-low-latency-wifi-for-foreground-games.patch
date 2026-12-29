@@ -1,0 +1,238 @@
+From a13f2b92a9935483680e30caa6a36abcf2b3c972 Mon Sep 17 00:00:00 2001
+From: vahiru <nekovahiru@gmail.com>
+Date: Wed, 30 Dec 2026 02:12:12 +0800
+Subject: [PATCH] app: request low-latency Wi-Fi for foreground games
+
+On the WCN6855, sparse traffic can leave the station idle long enough
+to enter power save between packets. Pinging the local gateway every
+200 ms then costs about 10 ms extra per round trip, with much larger
+spikes reported in gaokun-android#310.
+
+Use a single low-latency Wi-Fi lock for the foreground games tracked
+by GameManagerService. Attribute it to all their UIDs so WifiLockManager
+can check foreground importance, handle screen and connection changes
+and account for the right apps. Release our lock when the last game
+leaves, letting Wi-Fi honour other clients' requests independently.
+
+Take the current UID snapshot on the service handler and drop the
+observer lock before calling Wi-Fi, which queries ActivityManager in
+turn. Extend the mixed-window test to cover attribution and lifetime
+under the foreground policy introduced by patch 0011.
+
+Origin: local
+Upstream-Status: Inappropriate [device-specific policy]
+---
+ .../server/app/GameManagerService.java        | 41 +++++++++++++++++--
+ .../server/app/GameManagerServiceTests.java   | 40 ++++++++++++++----
+ 2 files changed, 69 insertions(+), 12 deletions(-)
+
+diff --git a/services/core/java/com/android/server/app/GameManagerService.java b/services/core/java/com/android/server/app/GameManagerService.java
+index 3466e92..3f9d5a5 100644
+--- a/services/core/java/com/android/server/app/GameManagerService.java
++++ b/services/core/java/com/android/server/app/GameManagerService.java
+@@ -61,6 +61,7 @@ import android.content.res.TypedArray;
+ import android.content.res.XmlResourceParser;
+ import android.hardware.power.Mode;
+ import android.net.Uri;
++import android.net.wifi.WifiManager;
+ import android.os.Binder;
+ import android.os.Bundle;
+ import android.os.Environment;
+@@ -78,6 +79,7 @@ import android.os.ShellCallback;
+ import android.os.SystemProperties;
+ import android.os.UserHandle;
+ import android.os.UserManager;
++import android.os.WorkSource;
+ import android.provider.DeviceConfig;
+ import android.provider.DeviceConfig.Properties;
+ import android.provider.Settings;
+@@ -2307,6 +2309,9 @@ public final class GameManagerService extends IGameManagerService.Stub {
+     private static native void nativeSetGameDefaultFrameRateOverride(int uid, float frameRate);
+ 
+     final class MyUidObserver extends UidObserver {
++        @Nullable
++        private WifiManager.WifiLock mGameWifiLock;
++
+         @Override
+         public void onUidGone(int uid, boolean disabled) {
+             synchronized (mUidObserverLock) {
+@@ -2349,14 +2354,16 @@ public final class GameManagerService extends IGameManagerService.Stub {
+                                 PROPERTY_DEBUG_GFX_GAME_DEFAULT_FRAME_RATE_DISABLED, false);
+                 setGameDefaultFrameRateOverride(uid,
+                         getGameDefaultFrameRate(!isGameDefaultFrameRateDisabled));
+-                mGameForegroundUids.add(uid);
++                if (mGameForegroundUids.add(uid)) {
++                    mHandler.post(this::updateGameWifiLock);
++                }
+             }
+         }
+ 
+         private void handleUidMovedOffTop(int uid) {
+             synchronized (mUidObserverLock) {
+-                if (mGameForegroundUids.contains(uid)) {
+-                    mGameForegroundUids.remove(uid);
++                if (mGameForegroundUids.remove(uid)) {
++                    mHandler.post(this::updateGameWifiLock);
+                     if (mGameForegroundUids.isEmpty()) {
+                         Slog.v(TAG, "Game power mode OFF (no games in foreground)");
+                         mPowerManagerInternal.setPowerMode(Mode.GAME, false);
+@@ -2364,5 +2371,33 @@ public final class GameManagerService extends IGameManagerService.Stub {
+                 }
+             }
+         }
++
++        // Run on mHandler, outside the UID callback. Wi-Fi checks foreground importance
++        // with ActivityManager for the UIDs in the WorkSource.
++        private void updateGameWifiLock() {
++            final WorkSource games = new WorkSource();
++            synchronized (mUidObserverLock) {
++                for (int uid : mGameForegroundUids) {
++                    games.add(uid);
++                }
++            }
++
++            if (games.isEmpty()) {
++                if (mGameWifiLock != null) {
++                    mGameWifiLock.release();
++                    mGameWifiLock = null;
++                }
++            } else if (mGameWifiLock == null) {
++                final WifiManager wifi = mContext.getSystemService(WifiManager.class);
++                if (wifi == null) {
++                    return;
++                }
++                mGameWifiLock = wifi.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, TAG);
++                mGameWifiLock.setWorkSource(games);
++                mGameWifiLock.acquire();
++            } else {
++                mGameWifiLock.setWorkSource(games);
++            }
++        }
+     }
+ }
+diff --git a/services/tests/mockingservicestests/src/com/android/server/app/GameManagerServiceTests.java b/services/tests/mockingservicestests/src/com/android/server/app/GameManagerServiceTests.java
+index 34a56f7..365b2d5 100644
+--- a/services/tests/mockingservicestests/src/com/android/server/app/GameManagerServiceTests.java
++++ b/services/tests/mockingservicestests/src/com/android/server/app/GameManagerServiceTests.java
+@@ -70,12 +70,14 @@ import android.content.res.AssetManager;
+ import android.content.res.Resources;
+ import android.content.res.XmlResourceParser;
+ import android.hardware.power.Mode;
++import android.net.wifi.WifiManager;
+ import android.os.Binder;
+ import android.os.Bundle;
+ import android.os.IBinder;
+ import android.os.PowerManagerInternal;
+ import android.os.RemoteException;
+ import android.os.UserManager;
++import android.os.WorkSource;
+ import android.os.test.FakePermissionEnforcer;
+ import android.os.test.TestLooper;
+ import android.platform.test.annotations.Presubmit;
+@@ -136,6 +138,8 @@ public class GameManagerServiceTests {
+     private PowerManagerInternal mMockPowerManager;
+     @Mock
+     private UserManager mMockUserManager;
++    @Mock
++    private WifiManager mMockWifiManager;
+     private BroadcastReceiver mShutDownActionReceiver;
+ 
+     private FakePermissionEnforcer mFakePermissionEnforcer = new FakePermissionEnforcer();
+@@ -210,6 +214,8 @@ public class GameManagerServiceTests {
+             switch (name) {
+                 case Context.USER_SERVICE:
+                     return mMockUserManager;
++                case Context.WIFI_SERVICE:
++                    return mMockWifiManager;
+                 case Context.PERMISSION_ENFORCER_SERVICE:
+                     return mFakePermissionEnforcer;
+             }
+@@ -2399,6 +2405,9 @@ public class GameManagerServiceTests {
+ 
+     @Test
+     public void testGamePowerMode_gameAndNotGameApps() throws Exception {
++        WifiManager.WifiLock wifiLock = Mockito.mock(WifiManager.WifiLock.class);
++        when(mMockWifiManager.createWifiLock(eq(WifiManager.WIFI_MODE_FULL_LOW_LATENCY),
++                anyString())).thenReturn(wifiLock);
+         GameManagerService gameManagerService = new GameManagerService(mMockContext,
+                 mTestLooper.getLooper());
+         int userId = ActivityManager.getCurrentUser();
+@@ -2421,6 +2430,8 @@ public class GameManagerServiceTests {
+         // non-game1 top and background with no-op
+         gameManagerService.mUidObserver.onUidStateChanged(
+                 nonGameUid1, ActivityManager.PROCESS_STATE_TOP, 0, 0);
++        mTestLooper.dispatchAll();
++        verify(wifiLock, never()).acquire();
+         gameManagerService.mUidObserver.onUidStateChanged(
+                 nonGameUid1, ActivityManager.PROCESS_STATE_TRANSIENT_BACKGROUND, 0, 0);
+         verify(mMockPowerManager, never()).setPowerMode(Mode.GAME, true);
+@@ -2430,15 +2441,18 @@ public class GameManagerServiceTests {
+         // game1 top to enable game mode
+         gameManagerService.mUidObserver.onUidStateChanged(
+                 gameUid1, ActivityManager.PROCESS_STATE_TOP, 0, 0);
++        mTestLooper.dispatchAll();
++        verify(wifiLock).setWorkSource(new WorkSource(gameUid1));
++        verify(wifiLock).acquire();
+         verify(mMockPowerManager, times(1)).setPowerMode(Mode.GAME, true);
+         verify(mMockPowerManager, never()).setPowerMode(Mode.GAME, false);
+         clearInvocations(mMockPowerManager);
+ 
+-        // non-game1 in foreground to disable game mode
++        // Another app in split screen leaves the game in the foreground.
+         gameManagerService.mUidObserver.onUidStateChanged(
+                 nonGameUid1, ActivityManager.PROCESS_STATE_TOP, 0, 0);
+         verify(mMockPowerManager, never()).setPowerMode(Mode.GAME, true);
+-        verify(mMockPowerManager, times(1)).setPowerMode(Mode.GAME, false);
++        verify(mMockPowerManager, never()).setPowerMode(Mode.GAME, false);
+         clearInvocations(mMockPowerManager);
+ 
+         // non-game2 in foreground with no-op
+@@ -2448,9 +2462,13 @@ public class GameManagerServiceTests {
+         verify(mMockPowerManager, never()).setPowerMode(Mode.GAME, false);
+         clearInvocations(mMockPowerManager);
+ 
+-        // game 2 in foreground with no-op
++        // Both games share a single lock.
+         gameManagerService.mUidObserver.onUidStateChanged(
+                 gameUid2, ActivityManager.PROCESS_STATE_TOP, 0, 0);
++        mTestLooper.dispatchAll();
++        WorkSource bothGames = new WorkSource(gameUid1);
++        bothGames.add(gameUid2);
++        verify(wifiLock).setWorkSource(bothGames);
+         verify(mMockPowerManager, never()).setPowerMode(Mode.GAME, true);
+         verify(mMockPowerManager, never()).setPowerMode(Mode.GAME, false);
+         clearInvocations(mMockPowerManager);
+@@ -2462,23 +2480,27 @@ public class GameManagerServiceTests {
+         verify(mMockPowerManager, never()).setPowerMode(Mode.GAME, false);
+         clearInvocations(mMockPowerManager);
+ 
+-        // non-game2 in background to resume game mode
++        // non-game2 in background with no-op
+         gameManagerService.mUidObserver.onUidStateChanged(
+                 nonGameUid2, ActivityManager.PROCESS_STATE_TRANSIENT_BACKGROUND, 0, 0);
+-        verify(mMockPowerManager, times(1)).setPowerMode(Mode.GAME, true);
++        verify(mMockPowerManager, never()).setPowerMode(Mode.GAME, true);
+         verify(mMockPowerManager, never()).setPowerMode(Mode.GAME, false);
+         clearInvocations(mMockPowerManager);
+ 
+-        // game 1 in background with no-op
++        // The remaining game still needs low latency.
+         gameManagerService.mUidObserver.onUidStateChanged(
+                 gameUid1, ActivityManager.PROCESS_STATE_TRANSIENT_BACKGROUND, 0, 0);
++        mTestLooper.dispatchAll();
++        verify(wifiLock).setWorkSource(new WorkSource(gameUid2));
++        verify(wifiLock, never()).release();
+         verify(mMockPowerManager, never()).setPowerMode(Mode.GAME, true);
+         verify(mMockPowerManager, never()).setPowerMode(Mode.GAME, false);
+         clearInvocations(mMockPowerManager);
+ 
+-        // game 2 in background to stop game mode
+-        gameManagerService.mUidObserver.onUidStateChanged(
+-                gameUid2, ActivityManager.PROCESS_STATE_TRANSIENT_BACKGROUND, 0, 0);
++        gameManagerService.mUidObserver.onUidGone(gameUid2, false);
++        mTestLooper.dispatchAll();
++        verify(wifiLock).acquire();
++        verify(wifiLock).release();
+         verify(mMockPowerManager, never()).setPowerMode(Mode.GAME, true);
+         verify(mMockPowerManager, times(1)).setPowerMode(Mode.GAME, false);
+         clearInvocations(mMockPowerManager);
