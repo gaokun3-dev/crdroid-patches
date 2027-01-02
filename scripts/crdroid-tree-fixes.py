@@ -45,6 +45,7 @@ PROJECTS = {
     "packages-modules-wifi": "packages/modules/Wifi",
     "system-core": "system/core",
     "system-netd": "system/netd",
+    "system-usb": "system/usb",
     "tinyalsa": "external/tinyalsa_new",
     "v4l2-codec2": "external/v4l2_codec2",
     "vendor-gapps": "vendor/gapps",
