@@ -1,0 +1,128 @@
+From 241e1a7867c2eed4532b131b4207a3be2081568b Mon Sep 17 00:00:00 2001
+From: vahiru <nekovahiru@gmail.com>
+Date: Sat, 2 Jan 2027 11:47:13 +0800
+Subject: [PATCH] usb: recover AOA bridge transfers cancelled by endpoint halt
+ clears
+
+Hosts may clear both bulk endpoints when opening an accessory. On
+DWC3 this cancels queued I/O with EPIPE even when the endpoint was
+not stalled. The legacy bridge then exits and the app keeps a socket
+with no USB reader or writer.
+
+Requeue cancelled OUT reads and retry one short IN packet once.
+Larger transfers can already have delivered a prefix or need a ZLP,
+so replaying them could corrupt the stream. Preserve the failure
+path for disconnects and persistent write errors.
+
+Origin: local
+Upstream-Status: Pending
+---
+ aoa/daemon/AccessoryLegacyBridgeThread.cpp | 66 +++++++++++++---------
+ 1 file changed, 38 insertions(+), 28 deletions(-)
+
+diff --git a/aoa/daemon/AccessoryLegacyBridgeThread.cpp b/aoa/daemon/AccessoryLegacyBridgeThread.cpp
+index dc07823..8fbefa1 100644
+--- a/aoa/daemon/AccessoryLegacyBridgeThread.cpp
++++ b/aoa/daemon/AccessoryLegacyBridgeThread.cpp
+@@ -239,7 +239,7 @@ namespace android {
+             struct iocb* completed_iocb = reinterpret_cast<struct iocb*>(mEvents[i].obj);
+             long result = mEvents[i].res;
+ 
+-            if (result < 0) {
++            if (result < 0 && result != -EPIPE) {
+                 LOG(ERROR) << "got error event on read: " << strerror(-result);
+                 return false;
+             }
+@@ -249,12 +249,15 @@ namespace android {
+                 continue;
+             }
+ 
+-            // Write completed data to the socket
+-            int ret = write(mAppSocketFd.get(), reinterpret_cast<void *>(completed_iocb->aio_buf),
+-                            result);
+-            if (ret < 0) {
+-                PLOG(ERROR) << "error writing to socket";
+-                return false;
++            // CLEAR_FEATURE(ENDPOINT_HALT) cancels queued DWC3 reads with EPIPE.
++            // Keep the buffer in circulation without forwarding the failed read.
++            if (result >= 0) {
++                int ret = write(mAppSocketFd.get(),
++                                reinterpret_cast<void*>(completed_iocb->aio_buf), result);
++                if (ret < 0) {
++                    PLOG(ERROR) << "error writing to socket";
++                    return false;
++                }
+             }
+ 
+             // Re-submit the iocb for another read
+@@ -279,39 +282,46 @@ namespace android {
+ 
+     bool AccessoryLegacyBridgeThread::handleSocketInput() {
+         char* write_buf = mData.data() + USB_FFS_BUF_WRITE_OFFSET;
+-        int ret = read(mAppSocketFd.get(), write_buf, USB_FFS_ALL_BUFS_SIZE);
++        const int length = read(mAppSocketFd.get(), write_buf, USB_FFS_ALL_BUFS_SIZE);
+ 
+-        if (ret == 0) {
++        if (length == 0) {
+             LOG(ERROR) << "accessory socket closed by client";
+             return false;
+         }
+-        if (ret < 0) {
++        if (length < 0) {
+             PLOG(ERROR) << "accessory socket read failed";
+             return false;
+         }
+ 
+         struct iocb** write_iocbs = mIocbs.data() + USB_FFS_NUM_BUFS;
+-        ret = iobufSubmit(mWriteCtx, write_iocbs, mFfsWriteFd.get(), write_buf, ret, -1, false,
+-                          mMaxPacketSize);
+-        if (ret < 0) {
+-            return false;
+-        }
+-
+-        int this_events =
+-                TEMP_FAILURE_RETRY(io_getevents(mWriteCtx, ret, ret, mEvents.data(), nullptr));
+-        if (this_events < ret) {
+-            LOG(ERROR) << "got error waiting for write to complete, expected " << ret
+-                       << " got " << this_events;
+-            return false;
+-        }
+-        for (int i = 0; i < ret; i++) {
+-            if (mEvents[i].res < 0) {
+-                LOG(ERROR) << "got error event on " << i << " of " << ret
+-                           << " write events: " << strerror(-mEvents[i].res);
++        for (int attempt = 0;; ++attempt) {
++            const int count = iobufSubmit(mWriteCtx, write_iocbs, mFfsWriteFd.get(), write_buf,
++                                          length, -1, false, mMaxPacketSize);
++            if (count <= 0) return false;
++
++            const int completed = TEMP_FAILURE_RETRY(
++                    io_getevents(mWriteCtx, count, count, mEvents.data(), nullptr));
++            if (completed < count) {
++                LOG(ERROR) << "got error waiting for write to complete, expected " << count
++                           << " got " << completed;
+                 return false;
+             }
++
++            // A host opening the interface can clear halt while the first packet is
++            // queued. Only retry a single short packet, never a partial transfer or ZLP.
++            if (attempt == 0 && length < mMaxPacketSize && count == 1 &&
++                mEvents[0].res == -EPIPE) {
++                continue;
++            }
++            for (int i = 0; i < count; i++) {
++                if (mEvents[i].res < 0) {
++                    LOG(ERROR) << "got error event on " << i << " of " << count
++                               << " write events: " << strerror(-mEvents[i].res);
++                    return false;
++                }
++            }
++            return true;
+         }
+-        return true;
+     }
+ 
+ } // namespace android
+-- 
+2.50.1 (Apple Git-155)
+
